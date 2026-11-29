@@ -210,7 +210,8 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
                           {aud.doorLabel}
                         </span>
                         <span className="font-mono-tabular font-semibold text-[var(--kq-emerald)]">
-                          {aud.compliancePct.toFixed(1)}% · {aud.aiConfidence}% conf
+                          {aud.compliancePct.toFixed(1)}% ·{' '}
+                          {aud.aiConfidence === null ? 'confidence n/a' : `${aud.aiConfidence}% conf`}
                         </span>
                       </div>
                       <div className="text-[11px] font-mono-tabular text-[var(--kq-text-muted)]">

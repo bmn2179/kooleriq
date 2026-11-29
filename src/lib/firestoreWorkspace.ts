@@ -4,6 +4,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -25,6 +26,7 @@ import {
   NotificationItem,
   OnboardingState,
   SkuItem,
+  StoreEquipmentCounts,
   StoreProfile,
   SubscriptionState,
 } from '../types/kooleriq';
@@ -42,7 +44,7 @@ export const FIRESTORE_CONSTRAINTS = {
   MAX_ADDRESS_LEN: 240,
   MAX_ROUTE_ID_LEN: 60,
   MAX_CARRIED_SKUS: 300,
-  MAX_DOORS: 24,
+  MAX_LEGACY_EMBEDDED_DOORS: 24,
   MAX_INSIGHTS: 100,
   MAX_AUDITS: 100,
   MAX_ORDER_LINES: 120,
@@ -147,6 +149,22 @@ export function deserializeDoorFromFirestore(rawDoor: unknown): CoolerDoor {
   };
 }
 
+function deserializeStoreEquipment(rawEquipment: unknown): StoreEquipmentCounts {
+  const equipment =
+    rawEquipment && typeof rawEquipment === 'object'
+      ? (rawEquipment as Record<string, unknown>)
+      : {};
+  const toCount = (value: unknown) =>
+    typeof value === 'number' && Number.isFinite(value)
+      ? Math.max(0, Math.min(100, Math.floor(value)))
+      : 0;
+  return {
+    vendorExclusiveCoolers: toCount(equipment.vendorExclusiveCoolers),
+    displays: toCount(equipment.displays),
+    gravityFeeds: toCount(equipment.gravityFeeds),
+  };
+}
+
 export function buildStoreDocPayload(
   ownerId: string,
   store: StoreProfile,
@@ -171,16 +189,37 @@ export function buildStoreDocPayload(
     routeId: clampStr(store.settings.routeId, FIRESTORE_CONSTRAINTS.MAX_ROUTE_ID_LEN, 'R-100'),
     tempUnit: store.settings.tempUnit === 'C' ? 'C' : 'F',
     settings: stripUndefinedDeep({ ...store.settings }),
+    equipment: {
+      vendorExclusiveCoolers: Math.max(0, Math.min(100, Math.floor(store.equipment?.vendorExclusiveCoolers || 0))),
+      displays: Math.max(0, Math.min(100, Math.floor(store.equipment?.displays || 0))),
+      gravityFeeds: Math.max(0, Math.min(100, Math.floor(store.equipment?.gravityFeeds || 0))),
+    } satisfies StoreEquipmentCounts,
     carriedSkuIds: store.carriedSkuIds
       .slice(0, FIRESTORE_CONSTRAINTS.MAX_CARRIED_SKUS)
       .map((id) => sanitizeDocId(id, 'sku')),
-    doors: store.doors.slice(0, FIRESTORE_CONSTRAINTS.MAX_DOORS).map(sanitizeDoorForFirestore),
+    doors: [],
+    doorStorageVersion: 2,
     insights: stripUndefinedDeep(store.insights.slice(0, FIRESTORE_CONSTRAINTS.MAX_INSIGHTS)),
     audits: stripUndefinedDeep(store.audits.slice(0, FIRESTORE_CONSTRAINTS.MAX_AUDITS)),
     createdAt: existingCreatedAt || serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
   return payload;
+}
+
+function buildDoorDocPayload(
+  ownerId: string,
+  storeId: string,
+  door: CoolerDoor,
+  isNew: boolean
+): Record<string, unknown> {
+  return stripUndefinedDeep({
+    ownerId,
+    storeId,
+    ...sanitizeDoorForFirestore(door),
+    ...(isNew ? { createdAt: serverTimestamp() } : {}),
+    updatedAt: serverTimestamp(),
+  });
 }
 
 export async function compressAssetUrlForFirestore(url: string): Promise<string> {
@@ -301,6 +340,13 @@ export async function ensureUserWorkspaceBootstrapped(
         doc(db, 'users', user.uid, 'stores', storeId),
         buildStoreDocPayload(user.uid, store)
       );
+      store.doors.forEach((door) => {
+        const doorId = sanitizeDocId(door.id, 'door');
+        batch.set(
+          doc(db, 'users', user.uid, 'stores', storeId, 'doors', doorId),
+          buildDoorDocPayload(user.uid, storeId, door, true)
+        );
+      });
     }
 
     for (const entry of defaults.initialAuditLog.slice(0, 10)) {
@@ -373,12 +419,35 @@ export async function upsertStoreInFirestore(
   try {
     const ref = doc(db, 'users', userId, 'stores', storeId);
     const payload = buildStoreDocPayload(userId, store, existingCreatedAt);
+    const doorsRef = collection(db, 'users', userId, 'stores', storeId, 'doors');
+    const existingDoorDocs = await getDocs(
+      query(doorsRef, where('ownerId', '==', userId))
+    );
+    const desiredDoorIds = new Set(
+      store.doors.map((door) => sanitizeDocId(door.id, 'door'))
+    );
+    const batch = writeBatch(db);
     if (existingCreatedAt) {
       const { ownerId: _o, storeId: _s, createdAt: _c, ...updateFields } = payload;
-      await updateDoc(ref, updateFields);
+      batch.update(ref, updateFields);
     } else {
-      await setDoc(ref, payload);
+      batch.set(ref, payload);
     }
+    store.doors.forEach((door) => {
+      const doorId = sanitizeDocId(door.id, 'door');
+      const isNew = !existingDoorDocs.docs.some((doorDoc) => doorDoc.id === doorId);
+      batch.set(
+        doc(db, 'users', userId, 'stores', storeId, 'doors', doorId),
+        buildDoorDocPayload(userId, storeId, door, isNew),
+        { merge: true }
+      );
+    });
+    existingDoorDocs.docs.forEach((doorDoc) => {
+      if (!desiredDoorIds.has(doorDoc.id)) {
+        batch.delete(doorDoc.ref);
+      }
+    });
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -720,29 +789,103 @@ export function subscribeToUserWorkspace(
 
   // 2. Stores subcollection
   const storesPath = `users/${userId}/stores`;
-  workspaceSubscriptions.push(() =>
-    onSnapshot(
+  workspaceSubscriptions.push(() => {
+    const storeRecords = new Map<
+      string,
+      { store: StoreProfile; isMigrated: boolean }
+    >();
+    const migratedDoorRecords = new Map<string, CoolerDoor[]>();
+    const doorUnsubs = new Map<string, Unsubscribe>();
+    const emitStores = () => {
+      handlers.onStores(
+        [...storeRecords.entries()]
+          .filter(([storeId, record]) => !record.isMigrated || migratedDoorRecords.has(storeId))
+          .map(([storeId, record]) => ({
+            ...record.store,
+            doors: record.isMigrated
+              ? migratedDoorRecords.get(storeId) || []
+              : record.store.doors,
+          }))
+      );
+    };
+
+    const storesUnsub = onSnapshot(
       query(collection(db, 'users', userId, 'stores'), where('ownerId', '==', userId)),
       (snap) => {
-        if (snap.empty) return;
-        const list: StoreProfile[] = snap.docs.map((docSnap) => {
+        const currentStoreIds = new Set(snap.docs.map((storeDoc) => storeDoc.id));
+        storeRecords.forEach((_record, storeId) => {
+          if (!currentStoreIds.has(storeId)) storeRecords.delete(storeId);
+        });
+        migratedDoorRecords.forEach((_doors, storeId) => {
+          if (!currentStoreIds.has(storeId)) migratedDoorRecords.delete(storeId);
+        });
+        doorUnsubs.forEach((unsubscribe, storeId) => {
+          if (!currentStoreIds.has(storeId)) {
+            unsubscribe();
+            doorUnsubs.delete(storeId);
+          }
+        });
+
+        snap.docs.forEach((docSnap) => {
           const d = docSnap.data();
           cache.stores[docSnap.id] = d.createdAt;
-          return {
-            id: docSnap.id,
-            layoutTemplate: String(d.layoutTemplate || 'Custom Cooler'),
-            doors: Array.isArray(d.doors) ? d.doors.map(deserializeDoorFromFirestore) : [],
-            carriedSkuIds: Array.isArray(d.carriedSkuIds) ? (d.carriedSkuIds as string[]) : [],
-            insights: Array.isArray(d.insights) ? d.insights : [],
-            audits: Array.isArray(d.audits) ? d.audits : [],
-            settings: d.settings,
-          };
+          const legacyDoors = Array.isArray(d.doors)
+            ? d.doors.map(deserializeDoorFromFirestore)
+            : [];
+          const isMigrated = Number(d.doorStorageVersion) >= 2;
+          storeRecords.set(docSnap.id, {
+            isMigrated,
+            store: {
+              id: docSnap.id,
+              layoutTemplate: String(d.layoutTemplate || 'Custom Cooler'),
+              doors: legacyDoors,
+              equipment: deserializeStoreEquipment(d.equipment),
+              carriedSkuIds: Array.isArray(d.carriedSkuIds) ? (d.carriedSkuIds as string[]) : [],
+              insights: Array.isArray(d.insights) ? d.insights : [],
+              audits: Array.isArray(d.audits) ? d.audits : [],
+              settings: d.settings,
+            },
+          });
+
+          if (isMigrated && !doorUnsubs.has(docSnap.id)) {
+            const doorsPath = `${storesPath}/${docSnap.id}/doors`;
+            doorUnsubs.set(
+              docSnap.id,
+              onSnapshot(
+                query(
+                  collection(db, 'users', userId, 'stores', docSnap.id, 'doors'),
+                  where('ownerId', '==', userId)
+                ),
+                (doorSnap) => {
+                  const doors = doorSnap.docs
+                    .map((doorDoc) =>
+                      deserializeDoorFromFirestore({
+                        ...doorDoc.data(),
+                        id: doorDoc.id,
+                      })
+                    )
+                    .sort((left, right) =>
+                      left.number.localeCompare(right.number, undefined, { numeric: true })
+                    );
+                  migratedDoorRecords.set(docSnap.id, doors);
+                  emitStores();
+                },
+                (error) => handleFirestoreError(error, OperationType.LIST, doorsPath)
+              )
+            );
+          }
         });
-        handlers.onStores(list);
+        emitStores();
       },
       (error) => handleFirestoreError(error, OperationType.LIST, storesPath)
-    )
-  );
+    );
+
+    return () => {
+      storesUnsub();
+      doorUnsubs.forEach((unsubscribe) => unsubscribe());
+      doorUnsubs.clear();
+    };
+  });
 
   // 3. Custom SKUs & inventory overrides
   const skusPath = `users/${userId}/customSkus`;

@@ -1220,7 +1220,7 @@ export function generateAuditsCsv(
       a.facingsDetected,
       a.totalFacings,
       a.oosCount,
-      a.aiConfidence.toFixed(1),
+      a.aiConfidence === null ? '' : a.aiConfidence.toFixed(1),
       a.status,
       a.summary,
     ]

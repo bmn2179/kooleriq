@@ -47,6 +47,26 @@ service cloud.firestore {
         existsAfter(/databases/$(database)/documents/users/$(userId));
     }
 
+    function parentStoreExists(userId, storeId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/stores/$(storeId)) ||
+        existsAfter(/databases/$(database)/documents/users/$(userId)/stores/$(storeId));
+    }
+
+    function isValidStoreEquipment(data) {
+      return data is map &&
+        data.keys().hasOnly(['vendorExclusiveCoolers', 'displays', 'gravityFeeds']) &&
+        data.keys().hasAll(['vendorExclusiveCoolers', 'displays', 'gravityFeeds']) &&
+        data.vendorExclusiveCoolers is int &&
+        data.vendorExclusiveCoolers >= 0 &&
+        data.vendorExclusiveCoolers <= 100 &&
+        data.displays is int &&
+        data.displays >= 0 &&
+        data.displays <= 100 &&
+        data.gravityFeeds is int &&
+        data.gravityFeeds >= 0 &&
+        data.gravityFeeds <= 100;
+    }
+
     // --- Phase 2 & Validation Blueprints ---
     function isValidUserWorkspaceRoot(data, userId) {
       return data.keys().hasAll([
@@ -144,6 +164,8 @@ service cloud.firestore {
           'settings',
           'carriedSkuIds',
           'doors',
+          'equipment',
+          'doorStorageVersion',
           'insights',
           'audits',
           'createdAt',
@@ -161,6 +183,8 @@ service cloud.firestore {
           'settings',
           'carriedSkuIds',
           'doors',
+          'equipment',
+          'doorStorageVersion',
           'insights',
           'audits',
           'createdAt',
@@ -193,12 +217,88 @@ service cloud.firestore {
         data.doors is list &&
         data.doors.size() <= 24 &&
         (data.doors.size() == 0 || data.doors[0] is map) &&
+        (!('equipment' in data) || isValidStoreEquipment(data.equipment)) &&
+        (!('doorStorageVersion' in data) || (data.doorStorageVersion is int && data.doorStorageVersion == 2)) &&
         data.insights is list &&
         data.insights.size() <= 100 &&
         (data.insights.size() == 0 || data.insights[0] is map) &&
         data.audits is list &&
         data.audits.size() <= 100 &&
         (data.audits.size() == 0 || data.audits[0] is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDoorDocument(data, storeId, doorId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'storeId',
+          'id',
+          'number',
+          'label',
+          'category',
+          'hardwareType',
+          'facingsPerShelf',
+          'defaultMaxDepth',
+          'tempF',
+          'targetTempF',
+          'humidityPct',
+          'doorOpensToday',
+          'lastAuditAt',
+          'compressorState',
+          'shelves',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'storeId',
+          'id',
+          'number',
+          'label',
+          'category',
+          'hardwareType',
+          'facingsPerShelf',
+          'defaultMaxDepth',
+          'tempF',
+          'targetTempF',
+          'humidityPct',
+          'doorOpensToday',
+          'lastAuditAt',
+          'compressorState',
+          'shelves',
+          'photoUrl',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId == request.auth.uid &&
+        data.storeId == storeId &&
+        data.id == doorId &&
+        data.number is string &&
+        data.number.size() <= 20 &&
+        data.label is string &&
+        data.label.size() >= 1 &&
+        data.label.size() <= 120 &&
+        data.category is string &&
+        data.category.size() <= 120 &&
+        data.hardwareType is string &&
+        data.facingsPerShelf is int &&
+        data.facingsPerShelf >= 1 &&
+        data.facingsPerShelf <= 10 &&
+        data.defaultMaxDepth is number &&
+        data.defaultMaxDepth >= 0 &&
+        data.defaultMaxDepth <= 100 &&
+        data.tempF is number &&
+        data.targetTempF is number &&
+        data.humidityPct is number &&
+        data.doorOpensToday is number &&
+        data.lastAuditAt is string &&
+        data.lastAuditAt.size() <= 120 &&
+        data.compressorState in ['nominal', 'defrost', 'warning'] &&
+        data.shelves is list &&
+        data.shelves.size() <= 10 &&
+        (data.shelves.size() == 0 || data.shelves[0] is map) &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 512)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -600,11 +700,61 @@ service cloud.firestore {
             'settings',
             'carriedSkuIds',
             'doors',
+            'equipment',
+            'doorStorageVersion',
             'insights',
             'audits',
             'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(storeId) && isVerifiedOwner(userId);
+
+        match /doors/{doorId} {
+          allow get: if isValidId(userId) &&
+            isValidId(storeId) &&
+            isValidId(doorId) &&
+            isPaidOwner(userId);
+          allow list: if isPaidOwner(userId) && existing().ownerId == request.auth.uid;
+          allow create: if isValidId(userId) &&
+            isValidId(storeId) &&
+            isValidId(doorId) &&
+            isVerifiedOwner(userId) &&
+            isValidDoorDocument(incoming(), storeId, doorId) &&
+            incoming().createdAt == request.time &&
+            incoming().updatedAt == request.time &&
+            parentUserRootExists(userId) &&
+            parentStoreExists(userId, storeId);
+          allow update: if isValidId(userId) &&
+            isValidId(storeId) &&
+            isValidId(doorId) &&
+            isVerifiedOwner(userId) &&
+            isValidDoorDocument(incoming(), storeId, doorId) &&
+            incoming().ownerId == existing().ownerId &&
+            incoming().storeId == existing().storeId &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'number',
+              'label',
+              'category',
+              'hardwareType',
+              'facingsPerShelf',
+              'defaultMaxDepth',
+              'tempF',
+              'targetTempF',
+              'humidityPct',
+              'doorOpensToday',
+              'lastAuditAt',
+              'compressorState',
+              'shelves',
+              'photoUrl',
+              'updatedAt'
+            ]) &&
+            parentStoreExists(userId, storeId);
+          allow delete: if isValidId(userId) &&
+            isValidId(storeId) &&
+            isValidId(doorId) &&
+            isVerifiedOwner(userId);
+        }
       }
 
       // 4. Custom & Modified Beverage SKUs

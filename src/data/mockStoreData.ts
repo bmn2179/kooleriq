@@ -1084,6 +1084,7 @@ export const INITIAL_STORES: StoreProfile[] = [
     id: 'store-shell-1042',
     layoutTemplate: '4-Door C-Store Standard',
     doors: INITIAL_DOORS,
+    equipment: { vendorExclusiveCoolers: 0, displays: 0, gravityFeeds: 0 },
     carriedSkuIds: [
       'sku-monster-zero',
       'sku-monster-orig',
@@ -1113,6 +1114,7 @@ export const INITIAL_STORES: StoreProfile[] = [
     id: 'store-bodega-09',
     layoutTemplate: '2-Door Slim & Craft Bodega',
     doors: BODEGA_DOORS,
+    equipment: { vendorExclusiveCoolers: 0, displays: 0, gravityFeeds: 0 },
     carriedSkuIds: [
       'sku-olipop-grape',
       'sku-olipop-rootbeer',
@@ -1168,6 +1170,7 @@ export const INITIAL_STORES: StoreProfile[] = [
     id: 'store-plaza-208',
     layoutTemplate: 'Travel Plaza Open Air Curtain + Cave',
     doors: TRAVEL_PLAZA_DOORS,
+    equipment: { vendorExclusiveCoolers: 0, displays: 0, gravityFeeds: 0 },
     carriedSkuIds: Object.keys(SKU_CATALOG),
     insights: [
       {

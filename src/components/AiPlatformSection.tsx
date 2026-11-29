@@ -23,6 +23,7 @@ import {
   StoreSettings,
 } from '../types/kooleriq';
 import { formatTemp, getDoorMetrics } from '../utils/formatters';
+import { compressImageDataUrl } from '../utils/imageCompression';
 
 interface PlanogramAiAction {
   doorId: string;
@@ -75,30 +76,6 @@ interface AiPlatformSectionProps {
   onOpenCopilotDrawer: () => void;
   onGoToScanHub: () => void;
   onGoToReports: () => void;
-}
-
-async function compressImageDataUrl(sourceUrl: string): Promise<{ base64: string; mimeType: string }> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      const maxDim = 960;
-      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(img.width * scale));
-      canvas.height = Math.max(1, Math.round(img.height * scale));
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        reject(new Error('Canvas context unavailable'));
-        return;
-      }
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-      resolve({ base64: dataUrl, mimeType: 'image/jpeg' });
-    };
-    img.onerror = () => reject(new Error('Unable to load image for vision inspection.'));
-    img.src = sourceUrl;
-  });
 }
 
 export const AiPlatformSection: React.FC<AiPlatformSectionProps> = ({
@@ -269,7 +246,7 @@ export const AiPlatformSection: React.FC<AiPlatformSectionProps> = ({
     setVisionError(null);
 
     try {
-      const { base64, mimeType } = await compressImageDataUrl(visionImageUrl);
+      const base64 = await compressImageDataUrl(visionImageUrl);
       const expectedSkus = activeVisionDoor.shelves
         .slice(0, 3)
         .map(
@@ -288,7 +265,7 @@ export const AiPlatformSection: React.FC<AiPlatformSectionProps> = ({
         headers,
         body: JSON.stringify({
           imageBase64: base64,
-          mimeType,
+          mimeType: 'image/jpeg',
           doorLabel: activeVisionDoor.label,
           doorGridSummary: expectedSkus,
         }),

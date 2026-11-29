@@ -28,7 +28,7 @@ const QUICK_PROMPTS = [
   'Which cooler door needs restocking first?',
   'Explain the Door 04 temperature alert',
   'What are top 2026 c-store energy drink trends?',
-  'Summarize KoolerIQ Google Play pricing tiers',
+  'Summarize KoolerIQ subscription plans',
 ];
 
 export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
@@ -165,8 +165,8 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
                   Ready to assist on active store coolers
                 </p>
                 <p className="text-xs text-[var(--kq-text-secondary)] leading-relaxed">
-                  Ask about OOS priority doors, compressor temperature faults, Google Play fleet
-                  licensing, or enable Google Search for live 2026 convenience beverage trends.
+                  Ask about OOS priority doors, compressor temperature faults, subscription plans,
+                  or enable Google Search for live 2026 convenience beverage trends.
                 </p>
               </div>
 

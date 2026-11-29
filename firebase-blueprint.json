@@ -122,7 +122,7 @@
     },
     "StoreDocument": {
       "title": "StoreDocument",
-      "description": "Per-store cooler configuration, door grids, planogram insights, shelf audits, and store settings.",
+      "description": "Per-store cooler configuration, equipment counts, planogram insights, shelf audits, and store settings. Cooler doors are stored in the nested doors collection.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -174,6 +174,19 @@
         "doors": {
           "type": "array"
         },
+        "equipment": {
+          "type": "object",
+          "properties": {
+            "vendorExclusiveCoolers": { "type": "integer", "minimum": 0, "maximum": 100 },
+            "displays": { "type": "integer", "minimum": 0, "maximum": 100 },
+            "gravityFeeds": { "type": "integer", "minimum": 0, "maximum": 100 }
+          },
+          "required": ["vendorExclusiveCoolers", "displays", "gravityFeeds"]
+        },
+        "doorStorageVersion": {
+          "type": "integer",
+          "const": 2
+        },
         "insights": {
           "type": "array"
         },
@@ -199,8 +212,56 @@
         "settings",
         "carriedSkuIds",
         "doors",
+        "equipment",
+        "doorStorageVersion",
         "insights",
         "audits",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CoolerDoorDocument": {
+      "title": "CoolerDoorDocument",
+      "description": "A cooler door stored separately from its parent store to keep large shelf/facing layouts below Firestore document limits.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "storeId": { "type": "string" },
+        "id": { "type": "string" },
+        "number": { "type": "string" },
+        "label": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 120 },
+        "hardwareType": { "type": "string" },
+        "facingsPerShelf": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "defaultMaxDepth": { "type": "number", "minimum": 0, "maximum": 100 },
+        "tempF": { "type": "number" },
+        "targetTempF": { "type": "number" },
+        "humidityPct": { "type": "number" },
+        "doorOpensToday": { "type": "number" },
+        "lastAuditAt": { "type": "string", "maxLength": 120 },
+        "compressorState": { "type": "string", "enum": ["nominal", "defrost", "warning"] },
+        "shelves": { "type": "array", "maxItems": 10 },
+        "photoUrl": { "type": "string", "maxLength": 512 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "storeId",
+        "id",
+        "number",
+        "label",
+        "category",
+        "hardwareType",
+        "facingsPerShelf",
+        "defaultMaxDepth",
+        "tempF",
+        "targetTempF",
+        "humidityPct",
+        "doorOpensToday",
+        "lastAuditAt",
+        "compressorState",
+        "shelves",
         "createdAt",
         "updatedAt"
       ]
@@ -651,6 +712,10 @@
     "/users/{userId}/stores/{storeId}": {
       "schema": { "$ref": "#/entities/StoreDocument" },
       "description": "Custom retail store cooler layouts, shelf facings, audits, and recommendations owned by the user."
+    },
+    "/users/{userId}/stores/{storeId}/doors/{doorId}": {
+      "schema": { "$ref": "#/entities/CoolerDoorDocument" },
+      "description": "Per-door shelf/facing layouts and cooler telemetry owned by the user."
     },
     "/users/{userId}/customSkus/{skuId}": {
       "schema": { "$ref": "#/entities/CustomSkuItem" },

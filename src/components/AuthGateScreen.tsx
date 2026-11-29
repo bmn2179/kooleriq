@@ -50,7 +50,7 @@ const LOCKED_MODULES: {
   {
     id: 'orders',
     label: 'Distributor Orders',
-    desc: 'Auto-calculated case replenishment POs and Google Play plan quotas',
+    desc: 'Auto-calculated case replenishment POs and subscription quotas',
     icon: ShoppingCart,
   },
   {

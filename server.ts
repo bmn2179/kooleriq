@@ -277,7 +277,7 @@ app.put('/api/workspace', requireAuth, requirePaidSubscription, async (req: Auth
   }
 });
 
-// Persist pricing plan & Google Play subscription selection in PostgreSQL
+// Persist pricing plan selection in PostgreSQL
 app.put('/api/subscription', requireAuth, requirePaidSubscription, async (req: AuthRequest, res) => {
   try {
     const { planTier, billingCycle, doorQuota, storeCount, googlePlayLinked } = req.body ?? {};
@@ -679,7 +679,7 @@ app.post('/api/ai/vision-audit', requireAuth, requirePaidSubscription, async (re
               doorGridSummary
                 ? `Expected schematic context:\n${String(doorGridSummary).slice(0, 2000)}`
                 : '',
-              'Evaluate stock fullness, visible empty gaps or out-of-stock facings, shelf order/fronting quality, and price-tag visibility. Return structured JSON.',
+              'Inspect every visible facing against the provided shelf map. For each finding, return 1-based shelfIndex and facingIndex matching that map; use 0 for either index when the image does not support a precise location. Set status to out_of_stock only when the facing is visibly empty, low_stock for visibly depleted stock, misplaced for the wrong product, or uncertain when evidence is inconclusive. Never claim an unseen facing is empty. Return structured JSON and treat detectedOosCount as a visual estimate.',
             ]
               .filter(Boolean)
               .join('\n\n'),
@@ -702,11 +702,23 @@ app.post('/api/ai/vision-audit', requireAuth, requirePaidSubscription, async (re
                 type: Type.OBJECT,
                 properties: {
                   area: { type: Type.STRING },
-                  status: { type: Type.STRING },
+                  shelfIndex: { type: Type.INTEGER },
+                  facingIndex: { type: Type.INTEGER },
+                  status: {
+                    type: Type.STRING,
+                    enum: ['out_of_stock', 'low_stock', 'misplaced', 'uncertain'],
+                  },
                   observation: { type: Type.STRING },
                   recommendedAction: { type: Type.STRING },
                 },
-                required: ['area', 'status', 'observation', 'recommendedAction'],
+                required: [
+                  'area',
+                  'shelfIndex',
+                  'facingIndex',
+                  'status',
+                  'observation',
+                  'recommendedAction',
+                ],
               },
             },
           },

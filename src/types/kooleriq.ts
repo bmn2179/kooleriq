@@ -138,9 +138,26 @@ export interface AuditRecord {
   facingsDetected: number;
   totalFacings: number;
   oosCount: number;
-  aiConfidence: number;
+  aiConfidence: number | null;
   status: 'verified' | 'synced';
   summary: string;
+}
+
+export interface VisionAuditFinding {
+  shelfIndex: number;
+  facingIndex: number;
+  status: 'out_of_stock' | 'low_stock' | 'misplaced' | 'uncertain';
+  area: string;
+  observation: string;
+  recommendedAction: string;
+}
+
+export interface VisionAuditResult {
+  summary: string;
+  complianceEstimatePct: number;
+  detectedOosCount: number;
+  findings: VisionAuditFinding[];
+  modelUsed: string;
 }
 
 export interface InsightItem {
@@ -172,10 +189,17 @@ export interface StoreSettings {
   cameraGridOverlay: boolean;
 }
 
+export interface StoreEquipmentCounts {
+  vendorExclusiveCoolers: number;
+  displays: number;
+  gravityFeeds: number;
+}
+
 export interface StoreProfile {
   id: string;
   layoutTemplate: string;
   doors: CoolerDoor[];
+  equipment: StoreEquipmentCounts;
   carriedSkuIds: string[];
   insights: InsightItem[];
   audits: AuditRecord[];

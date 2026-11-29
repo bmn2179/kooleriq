@@ -5,12 +5,10 @@ import {
   Minus,
   Plus,
   ShieldCheck,
-  Smartphone,
   Sparkles,
   Store,
 } from 'lucide-react';
 import { BillingCycle, PlanTier, SubscriptionState } from '../types/kooleriq';
-import { KoolerIQLogo } from './KoolerIQLogo';
 
 interface PricingScreenProps {
   subscription: SubscriptionState;
@@ -33,7 +31,7 @@ interface TierSpec {
   annualUnitPrice: number;
   unitLabel: string;
   defaultDoors: number;
-  playChannel: string;
+  priceNote: string;
   summary: string;
   highlights: string[];
   featured?: boolean;
@@ -48,9 +46,12 @@ const TIERS: TierSpec[] = [
     annualUnitPrice: 0,
     unitLabel: 'prototype preview',
     defaultDoors: 2,
-    playChannel: 'No live dashboard access',
+    priceNote: 'No live dashboard access',
     summary: 'Explore the interactive prototype. A paid Pro or Enterprise plan is required to use the live dashboard.',
     highlights: [
+      'Up to 2 doors per store',
+      '1 vendor-exclusive cooler · 2 displays · 1 gravity feed',
+      'Up to 10 shelves per door · 10 facings per shelf',
       'Interactive prototype preview',
       'No live workspace or store data',
       'Upgrade to Pro or Enterprise to unlock the dashboard',
@@ -64,13 +65,15 @@ const TIERS: TierSpec[] = [
     annualUnitPrice: 39,
     unitLabel: 'per door / mo',
     defaultDoors: 4,
-    playChannel: '14-day free trial · payment method required',
+    priceNote: '14-day free trial · payment method required',
     summary: 'Unlimited AI camera audits, revenue swap recommendations, and live market grounding.',
     highlights: [
       'Up to 25 cooler doors per store',
+      '5 vendor-exclusive coolers · 10 displays · 5 gravity feeds per store',
+      'Up to 10 shelves per door · 10 facings per shelf',
       'Unlimited AI optical shelf audits',
       'Gemini Search market trend grounding',
-      'Offline Android walk-in vault sync',
+      'Offline mobile walk-in vault sync',
     ],
     featured: true,
   },
@@ -82,11 +85,14 @@ const TIERS: TierSpec[] = [
     annualUnitPrice: 95,
     unitLabel: 'per store / mo',
     defaultDoors: 20,
-    playChannel: '14-day free trial · payment method required',
-    summary: 'Fleet-wide planogram governance, POS velocity sync, and private Android deployment.',
+    priceNote: '14-day free trial · payment method required',
+    summary: 'Fleet-wide planogram governance, POS velocity sync, and private fleet deployment.',
     highlights: [
-      'Unlimited stores & cooler doors',
-      'Managed Google Play private distribution',
+      'Up to 100 cooler doors per store',
+      '25 vendor-exclusive coolers · 50 displays · 25 gravity feeds per store',
+      'Up to 10 shelves per door · 10 facings per shelf',
+      'Multi-store fleet management',
+      'Private fleet rollout controls',
       'POS & route ERP velocity integration',
       'Custom compliance SLAs & role access',
     ],
@@ -101,9 +107,33 @@ const COMPARISON_MATRIX: Array<{
 }> = [
   {
     capability: 'Cooler Doors Included',
-    starter: 'Prototype preview only',
+    starter: 'Up to 2 doors / store',
     pro: 'Up to 25 doors / store',
-    enterprise: 'Unlimited doors',
+    enterprise: 'Up to 100 doors / store',
+  },
+  {
+    capability: 'Vendor-exclusive Coolers',
+    starter: '1 / store',
+    pro: '5 / store',
+    enterprise: '25 / store',
+  },
+  {
+    capability: 'Displays',
+    starter: '2 / store',
+    pro: '10 / store',
+    enterprise: '50 / store',
+  },
+  {
+    capability: 'Gravity Feeds',
+    starter: '1 / store',
+    pro: '5 / store',
+    enterprise: '25 / store',
+  },
+  {
+    capability: 'Shelves & Facings',
+    starter: '10 shelves / door · 10 facings / shelf',
+    pro: '10 shelves / door · 10 facings / shelf',
+    enterprise: '10 shelves / door · 10 facings / shelf',
   },
   {
     capability: 'AI Optical Shelf Audits',
@@ -118,10 +148,10 @@ const COMPARISON_MATRIX: Array<{
     enterprise: 'Unlimited + custom feeds',
   },
   {
-    capability: 'Google Play Billing',
-    starter: 'Not included',
-    pro: 'Not configured; use website Stripe checkout',
-    enterprise: 'Not configured; use website Stripe checkout or invoice',
+    capability: 'Subscription billing',
+    starter: 'Not available on Starter',
+    pro: 'Website Stripe checkout',
+    enterprise: 'Website Stripe checkout or invoice',
   },
   {
     capability: 'Offline Cooler Vault Mode',
@@ -147,7 +177,6 @@ export const PricingScreen: React.FC<PricingScreenProps> = ({
   const [billingCycle, setBillingCycle] = useState<BillingCycle>(subscription.billingCycle);
   const [doorCount, setDoorCount] = useState<number>(Math.max(4, subscription.doorQuota || 4));
   const [storeCount, setStoreCount] = useState<number>(Math.max(1, subscription.storeCount || 1));
-  const [logoImgFailed, setLogoImgFailed] = useState(false);
 
   const getCalculatedPrice = (tier: TierSpec): number => {
     const unit =
@@ -159,48 +188,21 @@ export const PricingScreen: React.FC<PricingScreenProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Google Play Availability & Distribution Banner */}
-      <div className="glacier-glass rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+      <div className="glacier-glass rounded-xl p-5 space-y-2">
         <div className="space-y-2 max-w-2xl">
-          <div className="flex items-center gap-2 text-xs font-mono-tabular text-[var(--kq-emerald)] font-semibold">
-            <Smartphone className="w-4 h-4" />
+          <div className="text-xs font-mono-tabular text-[var(--kq-emerald)] font-semibold">
             <span>WEB SUBSCRIPTIONS · STRIPE CHECKOUT</span>
           </div>
           <h2 className="text-xl font-display font-bold text-[var(--kq-text)]">
-            Plans for Web and Android
+            Plans for your team
           </h2>
           <p className="text-sm text-[var(--kq-text-secondary)] leading-relaxed">
             Purchase securely through Stripe on{' '}
             <span className="font-mono-tabular text-[var(--kq-accent)] font-medium">
               www.kooleriq.com
             </span>
-            . Google Play Billing is not configured in the Android app; use website checkout, then
-            sign in on mobile with the same Google account.
+            .
           </p>
-        </div>
-
-        {/* Google Play Store Badge Card with KoolerIQ Logo Icon */}
-        <div className="rounded-xl bg-[var(--kq-surface-muted)] border border-[var(--kq-border-strong)] p-4 flex items-center gap-4 shrink-0">
-          <div className="w-14 h-14 rounded-xl overflow-hidden bg-[var(--kq-surface)] border border-[var(--kq-accent-border)] flex items-center justify-center shrink-0">
-            {!logoImgFailed ? (
-              <img
-                src="/src/assets/images/kooleriq_brand_logo_1795456908836.jpg"
-                alt="KoolerIQ Android Google Play app icon"
-                referrerPolicy="no-referrer"
-                onError={() => setLogoImgFailed(true)}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <KoolerIQLogo size={42} showWordmark={false} />
-            )}
-          </div>
-          <div>
-            <div className="text-[11px] font-mono-tabular text-[var(--kq-text-muted)]">GET IT ON</div>
-            <div className="text-base font-display font-bold text-[var(--kq-text)]">Google Play</div>
-            <div className="text-[11px] font-mono-tabular text-[var(--kq-accent)] font-medium mt-0.5">
-              com.kooleriq.telemetry · v2.4 Android
-            </div>
-          </div>
         </div>
       </div>
 
@@ -335,7 +337,7 @@ export const PricingScreen: React.FC<PricingScreenProps> = ({
                           storeCount === 1 ? 'store' : 'stores'
                         })`}
                   </div>
-                  <div className="text-[11px] text-[var(--kq-text-muted)] mt-1">{tier.playChannel}</div>
+                  <div className="text-[11px] text-[var(--kq-text-muted)] mt-1">{tier.priceNote}</div>
                 </div>
 
                 <p className="text-xs text-[var(--kq-text-secondary)] mt-4 leading-relaxed">

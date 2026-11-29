@@ -1,13 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { Camera, ClipboardList, Compass, FileSpreadsheet, Globe, Images, Minus, Play, Plus, RotateCcw, ShieldCheck, Thermometer } from 'lucide-react';
-import { CoolerDoor, StoreSettings } from '../types/kooleriq';
+import { CoolerDoor, StoreEquipmentCounts, StoreSettings } from '../types/kooleriq';
 import { formatTemp } from '../utils/formatters';
+import { TierEquipmentLimits } from '../utils/planLimits';
 import { KoolerIQLogo } from './KoolerIQLogo';
 
 interface SettingsScreenProps {
   settings: StoreSettings;
   doors: CoolerDoor[];
+  equipment: StoreEquipmentCounts;
+  equipmentLimits: TierEquipmentLimits;
   onUpdateSettings: (patch: Partial<StoreSettings>) => void;
+  onUpdateEquipment: (key: keyof StoreEquipmentCounts, count: number) => void;
   onUpdateDoorTargetTemp: (doorId: string, deltaF: number) => void;
   onExportCsv: () => void;
   onResetDemo: () => void;
@@ -21,7 +25,10 @@ interface SettingsScreenProps {
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   settings,
   doors,
+  equipment,
+  equipmentLimits,
   onUpdateSettings,
+  onUpdateEquipment,
   onUpdateDoorTargetTemp,
   onExportCsv,
   onResetDemo,
@@ -160,6 +167,52 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             Reset Telemetry
           </button>
         </div>
+      </div>
+
+      <div className="glacier-card rounded-xl p-5 space-y-3">
+        <div>
+          <h3 className="text-base font-semibold text-[var(--kq-text)]">Store Equipment Limits</h3>
+          <p className="text-xs text-[var(--kq-text-muted)] mt-1">
+            Vendor-exclusive coolers also count toward this store’s cooler-door limit.
+          </p>
+        </div>
+        {(
+          [
+            ['vendorExclusiveCoolers', 'Vendor-exclusive coolers'],
+            ['displays', 'Displays'],
+            ['gravityFeeds', 'Gravity feeds'],
+          ] as const
+        ).map(([key, label]) => (
+          <div
+            key={key}
+            className="flex items-center justify-between gap-4 py-2 border-b border-[var(--kq-border)] last:border-0"
+          >
+            <div className="text-sm font-medium text-[var(--kq-text)]">{label}</div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onUpdateEquipment(key, equipment[key] - 1)}
+                disabled={equipment[key] <= 0}
+                aria-label={`Decrease ${label}`}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded bg-[var(--kq-surface-muted)] border border-[var(--kq-border-strong)] text-[var(--kq-text)] disabled:opacity-40"
+              >
+                <Minus className="w-4 h-4" />
+              </button>
+              <span className="min-w-16 text-center font-mono-tabular text-sm font-semibold text-[var(--kq-text)]">
+                {equipment[key]} / {equipmentLimits[key]}
+              </span>
+              <button
+                type="button"
+                onClick={() => onUpdateEquipment(key, equipment[key] + 1)}
+                disabled={equipment[key] >= equipmentLimits[key]}
+                aria-label={`Increase ${label}`}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded bg-[var(--kq-surface-muted)] border border-[var(--kq-border-strong)] text-[var(--kq-text)] disabled:opacity-40"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        ))}
       </div>
 
       {/* Telemetry Units & Alert Thresholds */}

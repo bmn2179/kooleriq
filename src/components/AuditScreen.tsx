@@ -12,8 +12,15 @@ import {
   Video,
   VideoOff,
 } from 'lucide-react';
-import { AuditRecord, CoolerDoor, SkuItem, StoreSettings } from '../types/kooleriq';
+import {
+  AuditRecord,
+  CoolerDoor,
+  SkuItem,
+  StoreSettings,
+  VisionAuditResult,
+} from '../types/kooleriq';
 import { formatTemp, getDoorMetrics } from '../utils/formatters';
+import { compressImageDataUrl } from '../utils/imageCompression';
 import { BeverageVisual } from './BeverageVisual';
 
 interface AuditScreenProps {
@@ -23,7 +30,8 @@ interface AuditScreenProps {
   skuCatalog: Record<string, SkuItem>;
   settings: StoreSettings;
   audits: AuditRecord[];
-  onRunAudit: (doorId: string) => void;
+  onAnalyzePhoto: (doorId: string, imageDataUrl: string) => Promise<VisionAuditResult>;
+  onConfirmOutOfStock: (doorId: string, shelfIndex: number, facingIndex: number) => void;
   onSyncDoorGaps: (doorId: string) => void;
   onOpenScanner: () => void;
   onOpenAuditLog: () => void;
@@ -38,7 +46,8 @@ export const AuditScreen: React.FC<AuditScreenProps> = ({
   skuCatalog,
   settings,
   audits,
-  onRunAudit,
+  onAnalyzePhoto,
+  onConfirmOutOfStock,
   onSyncDoorGaps,
   onOpenScanner,
   onOpenAuditLog,
@@ -53,6 +62,9 @@ export const AuditScreen: React.FC<AuditScreenProps> = ({
 
   const [isScanning, setIsScanning] = useState(false);
   const [scanCompleteBanner, setScanCompleteBanner] = useState<string | null>(null);
+  const [visionResult, setVisionResult] = useState<VisionAuditResult | null>(null);
+  const [visionError, setVisionError] = useState<string | null>(null);
+  const [confirmedFindingIds, setConfirmedFindingIds] = useState<Record<string, boolean>>({});
   const [showBoundingBoxes, setShowBoundingBoxes] = useState(true);
   const [showOosOverlay, setShowOosOverlay] = useState(true);
   const [showDepthGrid, setShowDepthGrid] = useState(settings.cameraGridOverlay);
@@ -71,6 +83,13 @@ export const AuditScreen: React.FC<AuditScreenProps> = ({
       }
     };
   }, []);
+
+  useEffect(() => {
+    setVisionResult(null);
+    setVisionError(null);
+    setScanCompleteBanner(null);
+    setConfirmedFindingIds({});
+  }, [selectedDoorId]);
 
   const stopWebcam = () => {
     if (streamRef.current) {
@@ -154,37 +173,58 @@ export const AuditScreen: React.FC<AuditScreenProps> = ({
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    if (file.size > 20_000_000) {
+      setCameraError('Choose an image smaller than 20 MB.');
+      return;
+    }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
     const reader = new FileReader();
-    reader.onload = () => {
-      const url = String(reader.result);
-      setUploadedImageUrl(url);
-      setCameraMode('photo');
-      setCameraError(null);
-      onSaveAuditFrameToLibrary(activeDoor, url);
+    reader.onload = async () => {
+      try {
+        const url = await compressImageDataUrl(String(reader.result));
+        setUploadedImageUrl(url);
+        setCameraMode('photo');
+        setCameraError(null);
+        onSaveAuditFrameToLibrary(activeDoor, url);
+      } catch (error) {
+        setCameraError(error instanceof Error ? error.message : 'Unable to prepare the cooler image.');
+      }
     };
+    reader.onerror = () => setCameraError('Unable to read the selected cooler photo.');
     reader.readAsDataURL(file);
   };
 
-  const triggerScan = () => {
+  const triggerScan = async () => {
     if (isScanning) return;
+    const snapshot = captureSnapshotDataUrl();
+    if (!snapshot) {
+      setCameraError('Start the live camera or upload a cooler photo before running an AI audit.');
+      return;
+    }
+
     setIsScanning(true);
     setScanCompleteBanner(null);
-    const snapshot = captureSnapshotDataUrl();
-    setTimeout(() => {
-      setIsScanning(false);
-      onRunAudit(activeDoor.id);
-      if (snapshot && cameraMode === 'webcam') {
+    setVisionError(null);
+    setVisionResult(null);
+    try {
+      const result = await onAnalyzePhoto(activeDoor.id, snapshot);
+      setVisionResult(result);
+      if (cameraMode === 'webcam') {
         onSaveAuditFrameToLibrary(activeDoor, snapshot);
       }
       setScanCompleteBanner(
-        `Verified Door ${activeDoor.number}: ${metrics.compliancePct.toFixed(1)}% compliant · ${metrics.oosCount} OOS gaps logged.`
+        `AI reviewed Door ${activeDoor.number}: ${result.complianceEstimatePct.toFixed(1)}% estimated compliance · ${result.detectedOosCount} possible empty facings.`
       );
-    }, 1400);
+    } catch (error) {
+      setVisionError(error instanceof Error ? error.message : 'Unable to analyze the cooler photo.');
+    } finally {
+      setIsScanning(false);
+    }
   };
 
   const previewShelves = activeDoor.shelves.slice(0, 3);
@@ -484,7 +524,7 @@ export const AuditScreen: React.FC<AuditScreenProps> = ({
               <button
                 type="button"
                 onClick={triggerScan}
-                disabled={isScanning}
+                disabled={isScanning || cameraMode === 'simulated'}
                 className="min-h-[44px] px-5 py-2.5 rounded-lg bg-[var(--kq-accent)] text-[var(--kq-accent-fg)] font-semibold text-sm hover:bg-[var(--kq-accent-hover)] disabled:opacity-60 transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
               >
                 {isScanning ? (
@@ -508,6 +548,68 @@ export const AuditScreen: React.FC<AuditScreenProps> = ({
                 <CheckCircle2 className="w-4 h-4 text-[var(--kq-emerald)] shrink-0" />
                 <span>{scanCompleteBanner}</span>
               </div>
+            </div>
+          )}
+          {cameraMode === 'simulated' && (
+            <p className="text-xs text-[var(--kq-text-muted)]">
+              Start the live camera or upload a cooler photo to run a vision audit.
+            </p>
+          )}
+          {visionError && (
+            <div role="alert" className="rounded-lg bg-[var(--kq-crimson-soft)] border border-[var(--kq-crimson)] px-4 py-3 text-xs text-[var(--kq-crimson-text)]">
+              {visionError}
+            </div>
+          )}
+          {visionResult && (
+            <div className="rounded-lg border border-[var(--kq-border)] bg-[var(--kq-surface-muted)] p-4 space-y-3">
+              <div>
+                <h3 className="text-sm font-semibold text-[var(--kq-text)]">AI findings · operator review required</h3>
+                <p className="text-xs text-[var(--kq-text-secondary)] mt-1">{visionResult.summary}</p>
+              </div>
+              {visionResult.findings.length === 0 ? (
+                <p className="text-xs text-[var(--kq-text-muted)]">No specific shelf findings were returned.</p>
+              ) : (
+                <div className="space-y-2">
+                  {visionResult.findings.map((finding, index) => {
+                    const findingId = `${index}-${finding.shelfIndex}-${finding.facingIndex}`;
+                    const canConfirm =
+                      finding.status === 'out_of_stock' &&
+                      finding.shelfIndex > 0 &&
+                      finding.facingIndex > 0 &&
+                      Boolean(activeDoor.shelves[finding.shelfIndex - 1]?.[finding.facingIndex - 1]);
+                    return (
+                      <div key={findingId} className="rounded-lg bg-[var(--kq-surface)] border border-[var(--kq-border)] p-3 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-[var(--kq-text)]">
+                            {finding.area || 'Shelf observation'}
+                          </span>
+                          <span className="text-[10px] uppercase tracking-wide text-[var(--kq-amber)]">
+                            {finding.status.replace(/_/g, ' ')}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[var(--kq-text-secondary)]">{finding.observation}</p>
+                        <p className="text-xs text-[var(--kq-text-muted)]">{finding.recommendedAction}</p>
+                        {canConfirm && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onConfirmOutOfStock(activeDoor.id, finding.shelfIndex - 1, finding.facingIndex - 1);
+                              setConfirmedFindingIds((prev) => ({ ...prev, [findingId]: true }));
+                            }}
+                            disabled={Boolean(confirmedFindingIds[findingId])}
+                            className="min-h-[36px] px-3 py-1.5 rounded bg-[var(--kq-crimson-soft)] border border-[var(--kq-crimson)] text-[var(--kq-crimson-text)] text-xs font-semibold disabled:opacity-60"
+                          >
+                            {confirmedFindingIds[findingId] ? 'Marked out of stock' : 'Confirm empty facing'}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              <p className="text-[11px] text-[var(--kq-text-muted)]">
+                AI results are suggestions only. Inventory changes happen only after you confirm a specific facing.
+              </p>
             </div>
           )}
         </div>
@@ -617,7 +719,8 @@ export const AuditScreen: React.FC<AuditScreenProps> = ({
                     </span>
                   </div>
                   <div className="text-[11px] text-[var(--kq-text-muted)] font-mono-tabular mt-0.5">
-                    {audit.timestamp} · {audit.oosCount} OOS · {audit.aiConfidence}% conf
+                    {audit.timestamp} · {audit.oosCount} OOS ·{' '}
+                    {audit.aiConfidence === null ? 'confidence n/a' : `${audit.aiConfidence}% conf`}
                   </div>
                   <p className="text-xs text-[var(--kq-text-secondary)] mt-1 leading-snug">
                     {audit.summary}

@@ -98,9 +98,12 @@ import {
   OperatorRole,
   PlanTier,
   SkuItem,
+  StoreEquipmentCounts,
   StoreProfile,
   StoreSettings,
   SubscriptionState,
+  VisionAuditFinding,
+  VisionAuditResult,
 } from './types/kooleriq';
 import {
   BEVERAGE_CSV_URL,
@@ -108,6 +111,7 @@ import {
   parseBeverageCsv,
 } from './utils/beverageCsvParser';
 import { formatTemp, getDoorMetrics } from './utils/formatters';
+import { getTierEquipmentLimits, MAX_FACINGS_PER_SHELF, MAX_SHELVES_PER_DOOR } from './utils/planLimits';
 
 function cloneDoors(doors: CoolerDoor[]): CoolerDoor[] {
   return doors.map((d) => ({
@@ -125,6 +129,7 @@ function cloneStores(stores: StoreProfile[]): StoreProfile[] {
   return stores.map((st) => ({
     ...st,
     doors: cloneDoors(st.doors),
+    equipment: { ...st.equipment },
     carriedSkuIds: [...st.carriedSkuIds],
     insights: st.insights.map((i) => ({ ...i })),
     audits: st.audits.map((a) => ({ ...a })),
@@ -149,6 +154,8 @@ const DEFAULT_SUBSCRIPTION: SubscriptionState = {
   status: 'active',
 };
 
+const PUBLIC_DEMO_MODE = true;
+
 function hasPaidSubscription(subscription: SubscriptionState): boolean {
   return (
     (subscription.planTier === 'pro' || subscription.planTier === 'enterprise') &&
@@ -160,7 +167,7 @@ const STRIPE_CHECKOUT_ENDPOINT =
   import.meta.env.VITE_STRIPE_CHECKOUT_ENDPOINT ||
   (import.meta.env.DEV
     ? '/api/stripe/create-checkout-session'
-    : 'https://us-central1-graphite-poetry-xxq1s.cloudfunctions.net/createCheckoutSession');
+    : 'https://us-central1-kooler-iq.cloudfunctions.net/createCheckoutSession');
 
 const DEFAULT_ONBOARDING: OnboardingState = {
   completed: false,
@@ -535,6 +542,11 @@ export default function App() {
   const audits = activeStore.audits;
   const settings = activeStore.settings;
   const carriedSkuIds = activeStore.carriedSkuIds;
+  const tierEquipmentLimits = getTierEquipmentLimits(subscription.planTier, subscription.doorQuota);
+  const equipmentLimits = {
+    ...tierEquipmentLimits,
+    vendorExclusiveCoolers: Math.min(tierEquipmentLimits.vendorExclusiveCoolers, doors.length),
+  };
 
   const updateActiveStore = useCallback(
     (updater: (store: StoreProfile) => StoreProfile) => {
@@ -551,6 +563,21 @@ export default function App() {
       setToastMsg((prev) => (prev === msg ? null : prev));
     }, 3200);
   }, []);
+
+  const handleUpdateStoreEquipment = (equipmentType: keyof StoreEquipmentCounts, requestedCount: number) => {
+    if (!Number.isFinite(requestedCount)) return;
+    const count = Math.floor(requestedCount);
+    if (count < 0 || count > equipmentLimits[equipmentType]) {
+      showToast(
+        `${equipmentType === 'vendorExclusiveCoolers' ? 'Vendor-exclusive coolers' : equipmentType === 'gravityFeeds' ? 'Gravity feeds' : 'Displays'} are limited to ${equipmentLimits[equipmentType]} on your plan.`
+      );
+      return;
+    }
+    updateActiveStore((store) => ({
+      ...store,
+      equipment: { ...store.equipment, [equipmentType]: count },
+    }));
+  };
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -961,6 +988,19 @@ export default function App() {
     hardwareType: DoorHardwareType;
     categories: string[];
   }) => {
+    const doorsInLayout =
+      payload.preset === 'bodega-2'
+        ? 2
+        : payload.preset === 'cstore-4'
+          ? 4
+          : payload.preset === 'plaza-6'
+            ? 6
+            : payload.customDoors;
+    if (doorsInLayout > equipmentLimits.doorsPerStore) {
+      showToast(`Your ${subscription.planTier} plan allows up to ${equipmentLimits.doorsPerStore} doors per store.`);
+      return;
+    }
+
     const newStoreId = `store-${Date.now()}`;
     const carriedIds = Array.from(
       new Set(payload.categories.flatMap((c) => CATEGORY_SKU_MAP[c] ?? []))
@@ -1053,6 +1093,7 @@ export default function App() {
       id: newStoreId,
       layoutTemplate: templateLabel,
       doors: generatedDoors,
+      equipment: { vendorExclusiveCoolers: 0, displays: 0, gravityFeeds: 0 },
       carriedSkuIds: pool,
       insights: [],
       audits: [],
@@ -1098,14 +1139,19 @@ export default function App() {
       defaultMaxDepth: number;
     }
   ) => {
+    const shelvesCount = Math.max(1, Math.min(MAX_SHELVES_PER_DOOR, Math.floor(patch.shelvesCount)));
+    const facingsPerShelf = Math.max(
+      1,
+      Math.min(MAX_FACINGS_PER_SHELF, Math.floor(patch.facingsPerShelf))
+    );
     const pool = carriedSkuIds.length > 0 ? carriedSkuIds : Object.keys(skuCatalog);
     updateActiveStore((store) => ({
       ...store,
       doors: store.doors.map((door) => {
         if (door.id !== doorId) return door;
         const prefix = `D${door.number}-${door.id.slice(-3)}`;
-        const nextShelves = Array.from({ length: patch.shelvesCount }).map((_, sIdx) =>
-          Array.from({ length: patch.facingsPerShelf }).map((__, fIdx) => {
+        const nextShelves = Array.from({ length: shelvesCount }).map((_, sIdx) =>
+          Array.from({ length: facingsPerShelf }).map((__, fIdx) => {
             const existing = door.shelves[sIdx]?.[fIdx];
             if (existing) {
               const clampedDepth = Math.min(existing.currentDepth, patch.defaultMaxDepth);
@@ -1122,7 +1168,7 @@ export default function App() {
                 ),
               };
             }
-            const fallbackSku = pool[(sIdx * patch.facingsPerShelf + fIdx) % pool.length];
+            const fallbackSku = pool[(sIdx * facingsPerShelf + fIdx) % pool.length];
             return buildSlot(
               prefix,
               sIdx,
@@ -1138,7 +1184,7 @@ export default function App() {
           label: patch.label,
           category: patch.category,
           hardwareType: patch.hardwareType,
-          facingsPerShelf: patch.facingsPerShelf,
+          facingsPerShelf,
           defaultMaxDepth: patch.defaultMaxDepth,
           shelves: nextShelves,
         };
@@ -1149,11 +1195,11 @@ export default function App() {
       'layout',
       'info',
       'Updated Cooler Door Geometry',
-      `${patch.label} updated to ${patch.shelvesCount} shelves × ${patch.facingsPerShelf} facings.`,
+      `${patch.label} updated to ${shelvesCount} shelves × ${facingsPerShelf} facings.`,
       patch.label
     );
     showToast(
-      `Updated ${patch.label} (${patch.shelvesCount} shelves × ${patch.facingsPerShelf} facings).`
+      `Updated ${patch.label} (${shelvesCount} shelves × ${facingsPerShelf} facings).`
     );
   };
 
@@ -1165,6 +1211,15 @@ export default function App() {
     facingsPerShelf: number;
     defaultMaxDepth: number;
   }) => {
+    if (doors.length >= equipmentLimits.doorsPerStore) {
+      showToast(`This store has reached its ${equipmentLimits.doorsPerStore}-door plan limit.`);
+      return;
+    }
+    const shelvesCount = Math.max(1, Math.min(MAX_SHELVES_PER_DOOR, Math.floor(payload.shelvesCount)));
+    const facingsPerShelf = Math.max(
+      1,
+      Math.min(MAX_FACINGS_PER_SHELF, Math.floor(payload.facingsPerShelf))
+    );
     const pool = carriedSkuIds.length > 0 ? carriedSkuIds : Object.keys(skuCatalog);
     const nextNum = String(doors.length + 1).padStart(2, '0');
     const newDoor = buildCustomDoor({
@@ -1173,8 +1228,8 @@ export default function App() {
       label: payload.label,
       category: payload.category,
       hardwareType: payload.hardwareType,
-      shelvesCount: payload.shelvesCount,
-      facingsPerShelf: payload.facingsPerShelf,
+      shelvesCount,
+      facingsPerShelf,
       defaultMaxDepth: payload.defaultMaxDepth,
       skuPool: pool,
     });
@@ -1189,7 +1244,7 @@ export default function App() {
       'layout',
       'success',
       'Added Cooler Door',
-      `${newDoor.label} (${payload.shelvesCount}×${payload.facingsPerShelf}) added to layout.`,
+      `${newDoor.label} (${shelvesCount}×${facingsPerShelf}) added to layout.`,
       newDoor.label
     );
     showToast(`Added ${newDoor.label} to ${settings.storeName}.`);
@@ -1202,6 +1257,13 @@ export default function App() {
     updateActiveStore((store) => ({
       ...store,
       doors: remaining,
+      equipment: {
+        ...store.equipment,
+        vendorExclusiveCoolers: Math.min(
+          store.equipment.vendorExclusiveCoolers,
+          remaining.length
+        ),
+      },
     }));
     if (selectedDoorId === doorId && remaining[0]) {
       setSelectedDoorId(remaining[0].id);
@@ -1339,6 +1401,11 @@ export default function App() {
     useSearchGrounding: boolean
   ) => {
     setChatError(null);
+    if (!authUser) {
+      setChatError('AI Copilot requires a signed-in workspace and is unavailable in the public demo.');
+      return;
+    }
+
     const userMsg: ChatMessageItem = {
       id: sanitizeDocId(`msg-u-${Date.now()}`, 'msg'),
       role: 'user',
@@ -1641,51 +1708,6 @@ export default function App() {
     if (filledCount > 0) {
       showToast(`Filled ${filledCount} OOS/misplaced facings on cooler door.`);
     }
-  };
-
-  const handleRunAudit = (doorId: string) => {
-    const door = doors.find((d) => d.id === doorId);
-    if (!door) return;
-    const metrics = getDoorMetrics(door);
-    const newRecord: AuditRecord = {
-      id: `aud-${Date.now()}`,
-      doorId: door.id,
-      doorLabel: door.label,
-      timestamp: 'Just now',
-      compliancePct: metrics.compliancePct,
-      facingsDetected: metrics.totalFacings - metrics.oosCount,
-      totalFacings: metrics.totalFacings,
-      oosCount: metrics.oosCount,
-      aiConfidence: 98.1,
-      status: 'verified',
-      summary:
-        metrics.oosCount > 0
-          ? `${metrics.oosCount} OOS gaps detected via optical scan; queued for pull.`
-          : '100% shelf facing presence verified by KoolerIQ Vision.',
-    };
-    updateActiveStore((store) => ({
-      ...store,
-      audits: [newRecord, ...store.audits],
-      doors: store.doors.map((d) =>
-        d.id === doorId ? { ...d, lastAuditAt: 'Just now' } : d
-      ),
-    }));
-    markOnboardingStep('audit');
-    appendAuditLog(
-      'shelf-audit',
-      metrics.oosCount > 0 ? 'warning' : 'success',
-      `Optical Audit Verified · Door ${door.number}`,
-      `${metrics.compliancePct.toFixed(1)}% compliant (${metrics.totalFacings - metrics.oosCount}/${metrics.totalFacings} facings active, ${metrics.oosCount} OOS).`,
-      door.label
-    );
-    pushNotification(
-      'audit',
-      metrics.oosCount > 0 ? 'warning' : 'success',
-      `Door ${door.number} Audit Completed`,
-      `${metrics.compliancePct.toFixed(1)}% compliant · ${metrics.oosCount} empty facings flagged.`,
-      'scan',
-      door.id
-    );
   };
 
   const handleApplyInsight = (insightId: string) => {
@@ -2009,7 +2031,7 @@ export default function App() {
       facingsDetected: detected,
       totalFacings,
       oosCount: Math.max(0, oosCount),
-      aiConfidence: 96.4,
+      aiConfidence: null,
       status: 'verified',
       summary,
     };
@@ -2037,6 +2059,177 @@ export default function App() {
       'reports',
       door.id
     );
+  };
+
+  const handleAnalyzeDoorPhoto = async (
+    doorId: string,
+    imageDataUrl: string
+  ): Promise<VisionAuditResult> => {
+    const door = doors.find((item) => item.id === doorId);
+    if (!door) throw new Error('Select a cooler door before running an audit.');
+    if (!authUser) throw new Error('Sign in to analyze cooler photos.');
+
+    const imageMatch = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(
+      imageDataUrl
+    );
+    if (!imageMatch) throw new Error('The captured cooler image could not be prepared.');
+
+    const token = authToken || (await authUser.getIdToken());
+    const doorGridSummary = door.shelves
+      .map(
+        (shelf, shelfIndex) =>
+          `Shelf ${shelfIndex + 1}: ${shelf
+            .map(
+              (slot, facingIndex) =>
+                `S${shelfIndex + 1}-F${facingIndex + 1} ${skuCatalog[slot.skuId]?.shortName || slot.skuId}`
+            )
+            .join(', ')}`
+      )
+      .join('\n')
+      .slice(0, 6000);
+
+    const response = await fetch('/api/ai/vision-audit', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        imageBase64: imageMatch[2],
+        mimeType: imageMatch[1],
+        doorLabel: door.label,
+        doorGridSummary,
+      }),
+    });
+    let data: {
+      error?: unknown;
+      audit?: {
+        summary?: unknown;
+        complianceEstimatePct?: unknown;
+        detectedOosCount?: unknown;
+        findings?: unknown;
+      };
+      modelUsed?: unknown;
+    };
+    try {
+      data = await response.json();
+    } catch {
+      throw new Error('Vision service returned an invalid response.');
+    }
+    if (!response.ok) {
+      throw new Error(
+        typeof data.error === 'string' ? data.error : 'AI vision audit failed.'
+      );
+    }
+
+    const rawFindings = Array.isArray(data.audit?.findings) ? data.audit.findings : [];
+    const findings: VisionAuditFinding[] = rawFindings.slice(0, 100).map((rawFinding) => {
+      const finding =
+        rawFinding && typeof rawFinding === 'object'
+          ? (rawFinding as Record<string, unknown>)
+          : {};
+      const rawStatus = String(finding.status || '').toLowerCase().replace(/[- ]/g, '_');
+      const status: VisionAuditFinding['status'] =
+        rawStatus === 'out_of_stock' || rawStatus === 'oos'
+          ? 'out_of_stock'
+          : rawStatus === 'low_stock'
+            ? 'low_stock'
+            : rawStatus === 'misplaced'
+              ? 'misplaced'
+              : 'uncertain';
+      const toIndex = (value: unknown) =>
+        typeof value === 'number' && Number.isInteger(value) && value >= 1
+          ? value
+          : 0;
+      return {
+        shelfIndex: toIndex(finding.shelfIndex),
+        facingIndex: toIndex(finding.facingIndex),
+        status,
+        area:
+          typeof finding.area === 'string'
+            ? finding.area.slice(0, 120)
+            : `Shelf ${toIndex(finding.shelfIndex) || '?'} · Facing ${toIndex(finding.facingIndex) || '?'}`,
+        observation:
+          typeof finding.observation === 'string'
+            ? finding.observation.slice(0, 500)
+            : 'No observation details provided.',
+        recommendedAction:
+          typeof finding.recommendedAction === 'string'
+            ? finding.recommendedAction.slice(0, 300)
+            : 'Review this facing manually.',
+      };
+    });
+    const result: VisionAuditResult = {
+      summary:
+        typeof data.audit?.summary === 'string'
+          ? data.audit.summary.slice(0, 1000)
+          : 'Vision inspection completed.',
+      complianceEstimatePct:
+        typeof data.audit?.complianceEstimatePct === 'number'
+          ? Math.max(0, Math.min(100, data.audit.complianceEstimatePct))
+          : 0,
+      detectedOosCount:
+        typeof data.audit?.detectedOosCount === 'number'
+          ? Math.max(0, Math.min(door.shelves.flat().length, Math.floor(data.audit.detectedOosCount)))
+          : 0,
+      findings,
+      modelUsed: typeof data.modelUsed === 'string' ? data.modelUsed : 'gemini-2.5-flash',
+    };
+    handleRecordVisionAudit(
+      doorId,
+      result.summary,
+      result.complianceEstimatePct,
+      result.detectedOosCount
+    );
+    return result;
+  };
+
+  const handleConfirmVisionOutOfStock = (
+    doorId: string,
+    shelfIndex: number,
+    facingIndex: number
+  ) => {
+    const door = doors.find((item) => item.id === doorId);
+    const slot = door?.shelves[shelfIndex]?.[facingIndex];
+    if (!door || !slot) return;
+
+    updateActiveStore((store) => ({
+      ...store,
+      doors: store.doors.map((item) =>
+        item.id === doorId
+          ? {
+              ...item,
+              shelves: item.shelves.map((shelf, currentShelfIndex) =>
+                currentShelfIndex === shelfIndex
+                  ? shelf.map((facing, currentFacingIndex) =>
+                      currentFacingIndex === facingIndex
+                        ? {
+                            ...facing,
+                            currentDepth: 0,
+                            status: recomputeSlotStatus(
+                              facing.skuId,
+                              facing.plannedSkuId,
+                              0,
+                              facing.maxDepth,
+                              settings.lowStockThresholdPct
+                            ),
+                          }
+                        : facing
+                    )
+                  : shelf
+              ),
+            }
+          : item
+      ),
+    }));
+    appendAuditLog(
+      'shelf-audit',
+      'warning',
+      `Operator Confirmed OOS · ${slot.coord}`,
+      `Operator confirmed the AI-detected empty facing on ${door.label}.`,
+      door.label
+    );
+    showToast(`Confirmed ${slot.coord} as out of stock.`);
   };
 
   const handleUpdateDoorTargetTemp = (doorId: string, deltaF: number) => {
@@ -2393,11 +2586,22 @@ export default function App() {
       d.shelves.flat().map((s) => s.skuId)
     );
     const mergedCarried = Array.from(new Set([...nextCarriedSkuIds, ...placedSkuIds]));
+    if (
+      payload.layoutChoice !== 'keep' &&
+      nextDoors.length > equipmentLimits.doorsPerStore
+    ) {
+      showToast(`Your plan allows up to ${equipmentLimits.doorsPerStore} doors per store.`);
+      return;
+    }
 
     updateActiveStore((store) => ({
       ...store,
       layoutTemplate: nextTemplate,
       doors: nextDoors,
+      equipment: {
+        ...store.equipment,
+        vendorExclusiveCoolers: Math.min(store.equipment.vendorExclusiveCoolers, nextDoors.length),
+      },
       carriedSkuIds: mergedCarried,
       settings: {
         ...store.settings,
@@ -2503,25 +2707,28 @@ export default function App() {
     () => new Set<NavTab>(['dashboard', 'inventory', 'scan', 'orders', 'reports']),
     []
   );
-  const isWorkspaceLocked = !authUser;
-  const hasDashboardAccess = Boolean(authUser && hasPaidSubscription(subscription));
+  const isPublicDemo = PUBLIC_DEMO_MODE && !authUser;
+  const isWorkspaceLocked = !authUser && !isPublicDemo;
+  const hasDashboardAccess = Boolean(
+    isPublicDemo || (authUser && hasPaidSubscription(subscription))
+  );
   const isSubscriptionLocked = Boolean(authUser && !hasPaidSubscription(subscription));
 
   const requireSignedInAction = useCallback(
     (fn: () => void) => {
-      if (!authUser) {
+      if (!authUser && !isPublicDemo) {
         showToast('Sign in with Google to unlock KoolerIQ workspace tools.');
         void handleGoogleSignIn();
         return;
       }
-      if (!hasPaidSubscription(subscription)) {
+      if (authUser && !hasPaidSubscription(subscription)) {
         showToast('Choose a Pro or Enterprise plan to unlock workspace tools.');
         setActiveTab('dashboard');
         return;
       }
       fn();
     },
-    [authUser, showToast, subscription]
+    [authUser, isPublicDemo, showToast, subscription]
   );
 
   if (fatalBoundaryError) {
@@ -2643,7 +2850,11 @@ export default function App() {
             </div>
 
             <div className="text-xs text-[var(--kq-text-muted)] flex flex-wrap items-center gap-2">
-              {authUser && hasDashboardAccess ? (
+              {isPublicDemo ? (
+                <span className="font-mono-tabular text-[var(--kq-accent)] font-medium">
+                  Public Demo · Sample Data
+                </span>
+              ) : authUser && hasDashboardAccess ? (
                 <>
                   <span className="font-mono-tabular text-[var(--kq-text-secondary)]">
                     {activeStore.layoutTemplate}
@@ -2985,7 +3196,8 @@ export default function App() {
             settings={settings}
             audits={audits}
             cameraGranted={cameraGranted}
-            onRunAudit={handleRunAudit}
+            onAnalyzePhoto={handleAnalyzeDoorPhoto}
+            onConfirmOutOfStock={handleConfirmVisionOutOfStock}
             onSyncDoorGaps={handleRestockAllDoorOos}
             onOpenScannerPreset={openScannerWithPreset}
             onOpenAuditLog={() => setAuditLogOpen(true)}
@@ -3055,7 +3267,12 @@ export default function App() {
           <SettingsScreen
             settings={settings}
             doors={doors}
+            equipment={activeStore.equipment}
+            equipmentLimits={equipmentLimits}
             onUpdateSettings={(patch) => requireSignedInAction(() => handleUpdateSettings(patch))}
+            onUpdateEquipment={(key, count) =>
+              requireSignedInAction(() => handleUpdateStoreEquipment(key, count))
+            }
             onUpdateDoorTargetTemp={(doorId, deltaF) =>
               requireSignedInAction(() => handleUpdateDoorTargetTemp(doorId, deltaF))
             }
@@ -3123,7 +3340,7 @@ export default function App() {
       {hasDashboardAccess && (
         <footer className="hidden lg:block border-t border-[var(--kq-border)] py-4 px-6">
           <div className="max-w-[1440px] mx-auto flex items-center justify-between text-xs text-[var(--kq-text-muted)]">
-            <span>KoolerIQ Cold-Chain Telemetry · www.kooleriq.com · Available on Google Play</span>
+            <span>KoolerIQ Cold-Chain Telemetry · www.kooleriq.com</span>
             <span>
               {settings.storeName} · Route {settings.routeId}
             </span>
@@ -3135,6 +3352,7 @@ export default function App() {
       <CreateStoreModal
         open={hasDashboardAccess && createStoreOpen}
         onClose={() => setCreateStoreOpen(false)}
+        doorLimit={equipmentLimits.doorsPerStore}
         onCreateStore={handleCreateStore}
       />
 
@@ -3143,6 +3361,7 @@ export default function App() {
         onClose={() => setDoorEditorOpen(false)}
         doors={doors}
         activeDoorId={selectedDoorId}
+        doorLimit={equipmentLimits.doorsPerStore}
         onUpdateDoorLayout={handleUpdateDoorLayout}
         onAddDoor={handleAddDoor}
         onDeleteDoor={handleDeleteDoor}

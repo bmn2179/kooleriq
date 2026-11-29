@@ -1,6 +1,15 @@
 {
   "hosting": {
     "public": "dist",
+    "rewrites": [
+      {
+        "source": "/api/ai/vision-audit",
+        "function": {
+          "functionId": "visionAudit",
+          "region": "us-central1"
+        }
+      }
+    ],
     "ignore": [
       "firebase.json",
       "**/.*",
@@ -8,12 +17,25 @@
     ]
   },
   "firestore": {
+    "database": "(default)",
     "rules": "firestore.rules"
   },
   "functions": [
     {
       "source": "functions",
       "codebase": "default",
+      "runtime": "nodejs22",
+      "ignore": [
+        "node_modules",
+        ".git",
+        "firebase-debug.log",
+        "firebase-debug.*.log",
+        "*.local"
+      ]
+    },
+    {
+      "source": "functions-demo-leads",
+      "codebase": "demo-leads",
       "runtime": "nodejs22",
       "ignore": [
         "node_modules",

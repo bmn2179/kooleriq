@@ -1,12 +1,11 @@
 {
-  "projectId": "graphite-poetry-xxq1s",
-  "appId": "1:942421685913:web:8ec346bc9bc3a09f676a08",
-  "apiKey": "AIzaSyDsWpiB4TOb4XkxwANBdZN7dS6x0clK_gE",
-  "authDomain": "graphite-poetry-xxq1s.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-kooleriq-754693d6-814e-4a82-8e6a-278c4efdab25",
-  "storageBucket": "graphite-poetry-xxq1s.firebasestorage.app",
-  "messagingSenderId": "942421685913",
-  "measurementId": "",
-  "oAuthClientId": "942421685913-clu5k0v21kg77mua764kdbn37pi2sljl.apps.googleusercontent.com",
+  "projectId": "kooler-iq",
+  "appId": "1:832742390657:web:615fe287caae6bfe0d8680",
+  "apiKey": "AIzaSyCcUnkgKa8LKhdQ6PZvHZ86CZni0SVDCA0",
+  "authDomain": "kooler-iq.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "kooler-iq.firebasestorage.app",
+  "messagingSenderId": "832742390657",
+  "measurementId": "G-H6NDLQE7F1",
   "recaptchaSiteKey": ""
 }

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Images, Minus, Plus, Store, Trash2, X } from 'lucide-react';
 import {
   ContainerType,
@@ -7,12 +7,14 @@ import {
   SkuItem,
 } from '../types/kooleriq';
 import { HARDWARE_LABELS } from '../utils/formatters';
+import { MAX_FACINGS_PER_SHELF, MAX_SHELVES_PER_DOOR } from '../utils/planLimits';
 import { BeverageVisual } from './BeverageVisual';
 
 /* 1. Create New Store & Custom Cooler Layout Modal */
 interface CreateStoreModalProps {
   open: boolean;
   onClose: () => void;
+  doorLimit: number;
   onCreateStore: (payload: {
     storeName: string;
     storeCode: string;
@@ -37,6 +39,7 @@ const DRINK_CATEGORY_OPTIONS = [
 export const CreateStoreModal: React.FC<CreateStoreModalProps> = ({
   open,
   onClose,
+  doorLimit,
   onCreateStore,
 }) => {
   const [storeName, setStoreName] = useState('');
@@ -50,7 +53,18 @@ export const CreateStoreModal: React.FC<CreateStoreModalProps> = ({
   const [hardwareType, setHardwareType] = useState<DoorHardwareType>('standard-glass');
   const [categories, setCategories] = useState<string[]>(['energy', 'csd', 'hydration']);
 
+  useEffect(() => {
+    setCustomDoors((count) => Math.max(1, Math.min(doorLimit, count)));
+    setPreset((current) => {
+      const presetDoors = current === 'bodega-2' ? 2 : current === 'cstore-4' ? 4 : current === 'plaza-6' ? 6 : 1;
+      if (presetDoors <= doorLimit) return current;
+      return doorLimit >= 4 ? 'cstore-4' : doorLimit >= 2 ? 'bodega-2' : 'custom';
+    });
+  }, [doorLimit]);
+
   if (!open) return null;
+  const selectedDoorCount =
+    preset === 'bodega-2' ? 2 : preset === 'cstore-4' ? 4 : preset === 'plaza-6' ? 6 : customDoors;
 
   const toggleCategory = (catId: string) => {
     setCategories((prev) =>
@@ -177,12 +191,17 @@ export const CreateStoreModal: React.FC<CreateStoreModalProps> = ({
                   { id: 'plaza-6', title: '6-Door Travel Plaza', desc: 'Air curtain + cave doors' },
                   { id: 'custom', title: 'Custom Dimensions', desc: 'Pick exact doors, shelves, facings' },
                 ] as const
-              ).map((opt) => (
+              ).map((opt) => {
+                const requiredDoors =
+                  opt.id === 'bodega-2' ? 2 : opt.id === 'cstore-4' ? 4 : opt.id === 'plaza-6' ? 6 : 1;
+                const disabled = requiredDoors > doorLimit;
+                return (
                 <button
                   key={opt.id}
                   type="button"
                   onClick={() => setPreset(opt.id)}
-                  className={`p-3 rounded-lg border text-left transition-colors ${
+                  disabled={disabled}
+                  className={`p-3 rounded-lg border text-left transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                     preset === opt.id
                       ? 'bg-[var(--kq-accent-soft)] border-[var(--kq-accent)] text-[var(--kq-text)]'
                       : 'bg-[var(--kq-surface-muted)] border-[var(--kq-border)] text-[var(--kq-text-secondary)] hover:border-[var(--kq-border-strong)]'
@@ -191,7 +210,8 @@ export const CreateStoreModal: React.FC<CreateStoreModalProps> = ({
                   <div className="text-xs font-semibold">{opt.title}</div>
                   <div className="text-[11px] text-[var(--kq-text-muted)] mt-0.5">{opt.desc}</div>
                 </button>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -200,75 +220,45 @@ export const CreateStoreModal: React.FC<CreateStoreModalProps> = ({
               <div className="grid grid-cols-3 gap-3">
                 <div>
                   <span className="block text-[11px] text-[var(--kq-text-muted)] mb-1">
-                    Doors (1–8)
+                    Doors (1–{doorLimit})
                   </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setCustomDoors((v) => Math.max(1, v - 1))}
-                      className="min-h-[36px] min-w-[36px] rounded bg-[var(--kq-surface)] border border-[var(--kq-border-strong)] flex items-center justify-center text-[var(--kq-text)]"
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="font-mono-tabular text-sm font-bold flex-1 text-center text-[var(--kq-text)]">
-                      {customDoors}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setCustomDoors((v) => Math.min(8, v + 1))}
-                      className="min-h-[36px] min-w-[36px] rounded bg-[var(--kq-surface)] border border-[var(--kq-border-strong)] flex items-center justify-center text-[var(--kq-text)]"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <select
+                    value={customDoors}
+                    onChange={(e) => setCustomDoors(Number(e.target.value))}
+                    className="w-full min-h-[38px] px-2 rounded bg-[var(--kq-surface)] border border-[var(--kq-border-strong)] text-sm text-[var(--kq-text)]"
+                  >
+                    {Array.from({ length: doorLimit }, (_, idx) => idx + 1).map((count) => (
+                      <option key={count} value={count}>{count}</option>
+                    ))}
+                  </select>
                 </div>
                 <div>
                   <span className="block text-[11px] text-[var(--kq-text-muted)] mb-1">
-                    Shelves (3–7)
+                    Shelves (1–10)
                   </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setCustomShelves((v) => Math.max(3, v - 1))}
-                      className="min-h-[36px] min-w-[36px] rounded bg-[var(--kq-surface)] border border-[var(--kq-border-strong)] flex items-center justify-center text-[var(--kq-text)]"
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="font-mono-tabular text-sm font-bold flex-1 text-center text-[var(--kq-text)]">
-                      {customShelves}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setCustomShelves((v) => Math.min(7, v + 1))}
-                      className="min-h-[36px] min-w-[36px] rounded bg-[var(--kq-surface)] border border-[var(--kq-border-strong)] flex items-center justify-center text-[var(--kq-text)]"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <select
+                    value={customShelves}
+                    onChange={(e) => setCustomShelves(Number(e.target.value))}
+                    className="w-full min-h-[38px] px-2 rounded bg-[var(--kq-surface)] border border-[var(--kq-border-strong)] text-sm text-[var(--kq-text)]"
+                  >
+                    {Array.from({ length: MAX_SHELVES_PER_DOOR }, (_, idx) => idx + 1).map((count) => (
+                      <option key={count} value={count}>{count}</option>
+                    ))}
+                  </select>
                 </div>
                 <div>
                   <span className="block text-[11px] text-[var(--kq-text-muted)] mb-1">
-                    Facings (3–8)
+                    Facings per shelf (1–10)
                   </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setCustomFacings((v) => Math.max(3, v - 1))}
-                      className="min-h-[36px] min-w-[36px] rounded bg-[var(--kq-surface)] border border-[var(--kq-border-strong)] flex items-center justify-center text-[var(--kq-text)]"
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="font-mono-tabular text-sm font-bold flex-1 text-center text-[var(--kq-text)]">
-                      {customFacings}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setCustomFacings((v) => Math.min(8, v + 1))}
-                      className="min-h-[36px] min-w-[36px] rounded bg-[var(--kq-surface)] border border-[var(--kq-border-strong)] flex items-center justify-center text-[var(--kq-text)]"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <select
+                    value={customFacings}
+                    onChange={(e) => setCustomFacings(Number(e.target.value))}
+                    className="w-full min-h-[38px] px-2 rounded bg-[var(--kq-surface)] border border-[var(--kq-border-strong)] text-sm text-[var(--kq-text)]"
+                  >
+                    {Array.from({ length: MAX_FACINGS_PER_SHELF }, (_, idx) => idx + 1).map((count) => (
+                      <option key={count} value={count}>{count}</option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
@@ -321,6 +311,11 @@ export const CreateStoreModal: React.FC<CreateStoreModalProps> = ({
           </div>
 
           <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[var(--kq-border)]">
+            {selectedDoorCount > doorLimit && (
+              <span className="mr-auto text-xs text-[var(--kq-crimson-text)]">
+                Plan limit: {doorLimit} doors per store.
+              </span>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -330,6 +325,7 @@ export const CreateStoreModal: React.FC<CreateStoreModalProps> = ({
             </button>
             <button
               type="submit"
+              disabled={selectedDoorCount > doorLimit}
               className="min-h-[44px] px-5 py-2 rounded-lg bg-[var(--kq-accent)] text-[var(--kq-accent-fg)] text-xs font-semibold hover:bg-[var(--kq-accent-hover)]"
             >
               Create Store Layout
@@ -347,6 +343,7 @@ interface DoorLayoutEditorModalProps {
   onClose: () => void;
   doors: CoolerDoor[];
   activeDoorId: string;
+  doorLimit: number;
   onUpdateDoorLayout: (
     doorId: string,
     patch: {
@@ -374,6 +371,7 @@ export const DoorLayoutEditorModal: React.FC<DoorLayoutEditorModalProps> = ({
   onClose,
   doors,
   activeDoorId,
+  doorLimit,
   onUpdateDoorLayout,
   onAddDoor,
   onDeleteDoor,
@@ -384,8 +382,12 @@ export const DoorLayoutEditorModal: React.FC<DoorLayoutEditorModalProps> = ({
   const [label, setLabel] = useState(activeDoor.label);
   const [category, setCategory] = useState(activeDoor.category);
   const [hardwareType, setHardwareType] = useState<DoorHardwareType>(activeDoor.hardwareType);
-  const [shelvesCount, setShelvesCount] = useState(activeDoor.shelves.length);
-  const [facingsPerShelf, setFacingsPerShelf] = useState(activeDoor.facingsPerShelf);
+  const [shelvesCount, setShelvesCount] = useState(
+    Math.min(MAX_SHELVES_PER_DOOR, Math.max(1, activeDoor.shelves.length))
+  );
+  const [facingsPerShelf, setFacingsPerShelf] = useState(
+    Math.min(MAX_FACINGS_PER_SHELF, Math.max(1, activeDoor.facingsPerShelf))
+  );
   const [defaultMaxDepth, setDefaultMaxDepth] = useState(activeDoor.defaultMaxDepth);
 
   React.useEffect(() => {
@@ -393,8 +395,10 @@ export const DoorLayoutEditorModal: React.FC<DoorLayoutEditorModalProps> = ({
       setLabel(activeDoor.label);
       setCategory(activeDoor.category);
       setHardwareType(activeDoor.hardwareType);
-      setShelvesCount(activeDoor.shelves.length);
-      setFacingsPerShelf(activeDoor.facingsPerShelf);
+      setShelvesCount(Math.min(MAX_SHELVES_PER_DOOR, Math.max(1, activeDoor.shelves.length)));
+      setFacingsPerShelf(
+        Math.min(MAX_FACINGS_PER_SHELF, Math.max(1, activeDoor.facingsPerShelf))
+      );
       setDefaultMaxDepth(activeDoor.defaultMaxDepth);
     }
   }, [open, mode, activeDoor]);
@@ -476,8 +480,11 @@ export const DoorLayoutEditorModal: React.FC<DoorLayoutEditorModalProps> = ({
           <button
             type="button"
             onClick={() => switchMode('add')}
+            disabled={doors.length >= doorLimit}
             className={`flex-1 min-h-[36px] rounded text-xs font-semibold transition-colors ${
-              mode === 'add'
+              doors.length >= doorLimit
+                ? 'cursor-not-allowed text-[var(--kq-text-muted)] opacity-50'
+                : mode === 'add'
                 ? 'bg-[var(--kq-accent)] text-[var(--kq-accent-fg)]'
                 : 'text-[var(--kq-text-secondary)]'
             }`}
@@ -485,6 +492,11 @@ export const DoorLayoutEditorModal: React.FC<DoorLayoutEditorModalProps> = ({
             + Add New Cooler Door
           </button>
         </div>
+        {doors.length >= doorLimit && (
+          <p className="text-xs text-[var(--kq-text-muted)]">
+            This store has reached its plan limit of {doorLimit} cooler doors.
+          </p>
+        )}
 
         <form onSubmit={handleSave} className="space-y-4">
           <div>
@@ -533,52 +545,32 @@ export const DoorLayoutEditorModal: React.FC<DoorLayoutEditorModalProps> = ({
           <div className="grid grid-cols-3 gap-3 bg-[var(--kq-surface-muted)] p-3.5 rounded-lg border border-[var(--kq-border)]">
             <div>
               <span className="block text-[11px] text-[var(--kq-text-muted)] mb-1">
-                Shelves (3–7)
+                Shelves (1–10)
               </span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setShelvesCount((v) => Math.max(3, v - 1))}
-                  className="min-h-[38px] min-w-[38px] rounded bg-[var(--kq-surface)] border border-[var(--kq-border-strong)] flex items-center justify-center text-[var(--kq-text)]"
-                >
-                  <Minus className="w-3.5 h-3.5" />
-                </button>
-                <span className="font-mono-tabular text-sm font-bold flex-1 text-center text-[var(--kq-text)]">
-                  {shelvesCount}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShelvesCount((v) => Math.min(7, v + 1))}
-                  className="min-h-[38px] min-w-[38px] rounded bg-[var(--kq-surface)] border border-[var(--kq-border-strong)] flex items-center justify-center text-[var(--kq-text)]"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </div>
+              <select
+                value={shelvesCount}
+                onChange={(e) => setShelvesCount(Number(e.target.value))}
+                className="w-full min-h-[38px] px-2 rounded bg-[var(--kq-surface)] border border-[var(--kq-border-strong)] text-sm text-[var(--kq-text)]"
+              >
+                {Array.from({ length: MAX_SHELVES_PER_DOOR }, (_, idx) => idx + 1).map((count) => (
+                  <option key={count} value={count}>{count}</option>
+                ))}
+              </select>
             </div>
 
             <div>
               <span className="block text-[11px] text-[var(--kq-text-muted)] mb-1">
-                Facings (3–8)
+                Facings per shelf (1–10)
               </span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setFacingsPerShelf((v) => Math.max(3, v - 1))}
-                  className="min-h-[38px] min-w-[38px] rounded bg-[var(--kq-surface)] border border-[var(--kq-border-strong)] flex items-center justify-center text-[var(--kq-text)]"
-                >
-                  <Minus className="w-3.5 h-3.5" />
-                </button>
-                <span className="font-mono-tabular text-sm font-bold flex-1 text-center text-[var(--kq-text)]">
-                  {facingsPerShelf}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setFacingsPerShelf((v) => Math.min(8, v + 1))}
-                  className="min-h-[38px] min-w-[38px] rounded bg-[var(--kq-surface)] border border-[var(--kq-border-strong)] flex items-center justify-center text-[var(--kq-text)]"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </div>
+              <select
+                value={facingsPerShelf}
+                onChange={(e) => setFacingsPerShelf(Number(e.target.value))}
+                className="w-full min-h-[38px] px-2 rounded bg-[var(--kq-surface)] border border-[var(--kq-border-strong)] text-sm text-[var(--kq-text)]"
+              >
+                {Array.from({ length: MAX_FACINGS_PER_SHELF }, (_, idx) => idx + 1).map((count) => (
+                  <option key={count} value={count}>{count}</option>
+                ))}
+              </select>
             </div>
 
             <div>
@@ -634,6 +626,7 @@ export const DoorLayoutEditorModal: React.FC<DoorLayoutEditorModalProps> = ({
               </button>
               <button
                 type="submit"
+                disabled={mode === 'add' && doors.length >= doorLimit}
                 className="min-h-[44px] px-5 py-2 rounded-lg bg-[var(--kq-accent)] text-[var(--kq-accent-fg)] text-xs font-semibold hover:bg-[var(--kq-accent-hover)]"
               >
                 {mode === 'edit' ? 'Apply Door Layout' : 'Add Cooler Door'}

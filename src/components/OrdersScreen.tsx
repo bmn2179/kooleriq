@@ -233,7 +233,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Sub-navigation between Replenishment Orders & Google Play Plans */}
+      {/* Sub-navigation between replenishment orders and plans */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--kq-surface-muted)] border border-[var(--kq-border)] w-fit">
           <button

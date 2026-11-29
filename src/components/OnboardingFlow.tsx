@@ -447,7 +447,7 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
                     {
                       id: 'multi-store-owner',
                       title: 'Multi-Store Operator',
-                      desc: 'Fleet planograms, margin tracking & Google Play seats',
+                      desc: 'Fleet planograms, margin tracking & subscription seats',
                     },
                     {
                       id: 'distributor-rep',
@@ -810,17 +810,17 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
               </button>
             </div>
 
-            {/* Cloud SQL & Google Play Sync */}
+            {/* Cloud SQL & account sync */}
             <div className="rounded-xl bg-[var(--kq-surface-muted)] border border-[var(--kq-border)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <div className="text-sm font-semibold text-[var(--kq-text)] flex items-center gap-2">
                   <Store className="w-4 h-4 text-[var(--kq-accent)]" />
-                  Cloud SQL Sync &amp; Google Play Account
+                  Cloud SQL Sync &amp; KoolerIQ Account
                 </div>
                 <p className="text-xs text-[var(--kq-text-secondary)] mt-1">
                   {isSignedIn
                     ? `Workspace synced to Cloud SQL for ${userEmail || 'your Google account'}.`
-                    : 'Sign in with Google to save custom cooler layouts, UPC inventory, and Google Play plans.'}
+                    : 'Sign in with Google to save custom cooler layouts, UPC inventory, and plan details.'}
                 </p>
               </div>
               {isSignedIn ? (

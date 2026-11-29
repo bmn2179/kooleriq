@@ -7,7 +7,13 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import { AuditRecord, CoolerDoor, SkuItem, StoreSettings } from '../types/kooleriq';
+import {
+  AuditRecord,
+  CoolerDoor,
+  SkuItem,
+  StoreSettings,
+  VisionAuditResult,
+} from '../types/kooleriq';
 import { getDoorMetrics } from '../utils/formatters';
 import { AuditScreen } from './AuditScreen';
 
@@ -19,7 +25,8 @@ interface ScanHubScreenProps {
   settings: StoreSettings;
   audits: AuditRecord[];
   cameraGranted: boolean;
-  onRunAudit: (doorId: string) => void;
+  onAnalyzePhoto: (doorId: string, imageDataUrl: string) => Promise<VisionAuditResult>;
+  onConfirmOutOfStock: (doorId: string, shelfIndex: number, facingIndex: number) => void;
   onSyncDoorGaps: (doorId: string) => void;
   onOpenScannerPreset: (
     mode: 'camera' | 'upload' | 'manual' | 'labels',
@@ -38,7 +45,8 @@ export const ScanHubScreen: React.FC<ScanHubScreenProps> = ({
   settings,
   audits,
   cameraGranted,
-  onRunAudit,
+  onAnalyzePhoto,
+  onConfirmOutOfStock,
   onSyncDoorGaps,
   onOpenScannerPreset,
   onOpenAuditLog,
@@ -178,7 +186,8 @@ export const ScanHubScreen: React.FC<ScanHubScreenProps> = ({
         skuCatalog={skuCatalog}
         settings={settings}
         audits={audits}
-        onRunAudit={onRunAudit}
+        onAnalyzePhoto={onAnalyzePhoto}
+        onConfirmOutOfStock={onConfirmOutOfStock}
         onSyncDoorGaps={onSyncDoorGaps}
         onOpenScanner={() => onOpenScannerPreset('camera', 'auto')}
         onOpenAuditLog={onOpenAuditLog}
