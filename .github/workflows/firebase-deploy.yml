@@ -41,4 +41,4 @@ jobs:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
 
       - name: Deploy functions and Firestore rules
-        run: npx --yes firebase-tools deploy --only functions,firestore:rules --project kooler-iq --non-interactive
+        run: npx --yes firebase-tools deploy --only functions:default,functions:demo-leads,firestore:rules --project kooler-iq --non-interactive
