@@ -35,6 +35,17 @@ jobs:
       - name: Check function syntax
         run: node --check functions-vision-audit/index.js
 
+      - name: Validate Firebase deployment credentials
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "::error::The FIREBASE_SERVICE_ACCOUNT repository secret is missing."
+            echo "Add it at: https://github.com/bmn2179/kooleriq/settings/secrets/actions"
+            exit 1
+          fi
+          node -e "const k=JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT); if(k.type!==\"service_account\"||!k.project_id||!k.client_email||!k.private_key) throw new Error(\"FIREBASE_SERVICE_ACCOUNT is not a valid service account JSON key\")"
+
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
         with:
