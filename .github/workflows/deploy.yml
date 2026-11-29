@@ -36,4 +36,4 @@ jobs:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
 
       - name: Deploy to Firebase Hosting
-        run: npx --yes firebase-tools deploy --only hosting --project graphite-poetry-xxq1s --non-interactive
+        run: npx --yes firebase-tools deploy --only hosting --project kooler-iq --non-interactive
