@@ -91,11 +91,11 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
               <span>PROTECTED STORE WORKSPACE · {activeModule.label.toUpperCase()} LOCKED</span>
             </div>
             <h2 className="text-xl sm:text-2xl font-display font-bold tracking-tight text-[var(--kq-text)]">
-              Sign in to choose your KoolerIQ plan
+              Sign in to open your KoolerIQ dashboard
             </h2>
             <p className="text-xs sm:text-sm text-[var(--kq-text-secondary)] max-w-xl leading-relaxed">
-              Sign in with Google, then choose a Pro or Enterprise plan and complete Stripe checkout.
-              Your live dashboard stays locked until payment is confirmed.
+              Sign in with Google to access your private store dashboard. Pro and Enterprise plans
+              are optional upgrades for premium features such as AI shelf audits.
             </p>
           </div>
           <div className="shrink-0 hidden sm:block">

@@ -41,7 +41,6 @@ import {
 } from './components/OnboardingFlow';
 import { OrdersScreen } from './components/OrdersScreen';
 import { PlanogramScreen } from './components/PlanogramScreen';
-import { PricingScreen } from './components/PricingScreen';
 import { PrototypePreviewModal } from './components/PrototypePreviewModal';
 import { ReportsScreen } from './components/ReportsScreen';
 import { ScanHubScreen } from './components/ScanHubScreen';
@@ -153,15 +152,6 @@ const DEFAULT_SUBSCRIPTION: SubscriptionState = {
   googlePlayLinked: true,
   status: 'active',
 };
-
-const PUBLIC_DEMO_MODE = true;
-
-function hasPaidSubscription(subscription: SubscriptionState): boolean {
-  return (
-    (subscription.planTier === 'pro' || subscription.planTier === 'enterprise') &&
-    (subscription.status === 'active' || subscription.status === 'trialing')
-  );
-}
 
 const STRIPE_CHECKOUT_ENDPOINT =
   import.meta.env.VITE_STRIPE_CHECKOUT_ENDPOINT ||
@@ -712,7 +702,7 @@ export default function App() {
             setActiveStoreId(nextActiveId);
             setOnboarding(nextOnboarding);
             setSubscription(data.subscription);
-            firestoreReadyRef.current = hasPaidSubscription(data.subscription);
+            firestoreReadyRef.current = true;
           },
           onStores: (cloudStores) => {
             if (cloudStores.length === 0) return;
@@ -931,7 +921,7 @@ export default function App() {
     }
 
     if (planTier === 'starter') {
-      showToast('Starter is a free preview and does not unlock the dashboard. Choose Pro or Enterprise.');
+      showToast('Starter dashboard access is included. Pro and Enterprise plans add premium features.');
       return;
     }
 
@@ -2707,28 +2697,19 @@ export default function App() {
     () => new Set<NavTab>(['dashboard', 'inventory', 'scan', 'orders', 'reports']),
     []
   );
-  const isPublicDemo = PUBLIC_DEMO_MODE && !authUser;
-  const isWorkspaceLocked = !authUser && !isPublicDemo;
-  const hasDashboardAccess = Boolean(
-    isPublicDemo || (authUser && hasPaidSubscription(subscription))
-  );
-  const isSubscriptionLocked = Boolean(authUser && !hasPaidSubscription(subscription));
+  const isWorkspaceLocked = !authUser;
+  const hasDashboardAccess = Boolean(authUser);
 
   const requireSignedInAction = useCallback(
     (fn: () => void) => {
-      if (!authUser && !isPublicDemo) {
-        showToast('Sign in with Google to unlock KoolerIQ workspace tools.');
+      if (!authUser) {
+        showToast('Sign in with Google to access your KoolerIQ workspace.');
         void handleGoogleSignIn();
-        return;
-      }
-      if (authUser && !hasPaidSubscription(subscription)) {
-        showToast('Choose a Pro or Enterprise plan to unlock workspace tools.');
-        setActiveTab('dashboard');
         return;
       }
       fn();
     },
-    [authUser, isPublicDemo, showToast, subscription]
+    [authUser, showToast]
   );
 
   if (fatalBoundaryError) {
@@ -2769,15 +2750,6 @@ export default function App() {
                   >
                     {isTabLocked ? (
                       <Lock className="w-3.5 h-3.5" />
-                    ) : !hasDashboardAccess ? (
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('dashboard')}
-                        className="min-h-[40px] px-4 py-2 rounded-lg bg-[var(--kq-accent)] text-[var(--kq-accent-fg)] text-xs font-semibold hover:bg-[var(--kq-accent-hover)] transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                      >
-                        <Lock className="w-4 h-4" />
-                        Choose a paid plan
-                      </button>
                     ) : (
                       <ScanBarcode className="w-4 h-4" />
                     )}
@@ -2850,11 +2822,7 @@ export default function App() {
             </div>
 
             <div className="text-xs text-[var(--kq-text-muted)] flex flex-wrap items-center gap-2">
-              {isPublicDemo ? (
-                <span className="font-mono-tabular text-[var(--kq-accent)] font-medium">
-                  Public Demo · Sample Data
-                </span>
-              ) : authUser && hasDashboardAccess ? (
+              {authUser && hasDashboardAccess ? (
                 <>
                   <span className="font-mono-tabular text-[var(--kq-text-secondary)]">
                     {activeStore.layoutTemplate}
@@ -2868,15 +2836,10 @@ export default function App() {
                     {planDisplayName} · Firestore Synced
                   </span>
                 </>
-              ) : authUser ? (
-                <span className="font-mono-tabular text-[var(--kq-amber)] inline-flex items-center gap-1.5">
-                  <Lock className="w-3.5 h-3.5" />
-                  Sign in complete · payment required for dashboard access
-                </span>
               ) : (
                 <span className="font-mono-tabular text-[var(--kq-text-secondary)] inline-flex items-center gap-1.5">
                   <Lock className="w-3.5 h-3.5 text-[var(--kq-accent)]" />
-                  Live dashboard locked until a paid plan is active
+                  Sign in to open your dashboard
                 </span>
               )}
               <span aria-hidden="true">·</span>
@@ -3097,12 +3060,6 @@ export default function App() {
             onTestAccountSignIn={handleTestAccountSignIn}
             onOpenPrototype={() => setPrototypeOpen(true)}
           />
-        ) : isSubscriptionLocked ? (
-          <div className="glacier-card rounded-xl border border-[var(--kq-accent-border)] p-5">
-            <h2 className="text-lg font-semibold text-[var(--kq-text)]">
-              Choose a plan to unlock the dashboard
-            </h2>
-          </div>
         ) : null}
 
         {!authLoading && hasDashboardAccess && activeTab === 'dashboard' && (
@@ -3301,40 +3258,6 @@ export default function App() {
           />
         )}
       </main>
-
-      {!authLoading && (isWorkspaceLocked || isSubscriptionLocked) && (
-        <div
-          className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-slate-950/75 p-3 backdrop-blur-sm sm:items-center sm:p-6"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="pricing-gate-title"
-        >
-          <div className="glacier-card my-0 max-h-[calc(100vh-1.5rem)] w-full max-w-[1440px] overflow-y-auto rounded-2xl border border-[var(--kq-border-strong)] sm:my-4 sm:max-h-[calc(100vh-3rem)]">
-            <div className="sticky top-0 z-10 border-b border-[var(--kq-border)] bg-[var(--kq-surface)]/95 px-4 py-4 backdrop-blur sm:px-6">
-              <h2
-                id="pricing-gate-title"
-                className="text-lg font-display font-bold text-[var(--kq-text)] sm:text-xl"
-              >
-                Choose a plan to continue
-              </h2>
-              <p className="mt-1 text-xs text-[var(--kq-text-secondary)] sm:text-sm">
-                {!authUser
-                  ? 'Review plans below. Sign in with Google before checkout.'
-                  : 'An active Pro or Enterprise plan is required to enter the live workspace.'}
-              </p>
-            </div>
-            <div className="p-3 sm:p-6">
-              <PricingScreen
-                subscription={subscription}
-                isAuthenticated={Boolean(authUser)}
-                isSaving={isSavingPlan}
-                onSelectPlan={handleSelectPlan}
-                onSignInPrompt={handleGoogleSignIn}
-              />
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Quiet Desktop Footer */}
       {hasDashboardAccess && (
