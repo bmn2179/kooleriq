@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BrowserMultiFormatReader, IScannerControls } from '@zxing/browser';
+import { BrowserMultiFormatReader } from '@zxing/browser';
 import { BarcodeFormat, DecodeHintType } from '@zxing/library';
+import type { CameraDevice, Html5Qrcode } from 'html5-qrcode';
 import QRCode from 'qrcode';
 import {
   Camera,
@@ -202,7 +203,7 @@ export const BarcodeQrScannerModal: React.FC<BarcodeQrScannerModalProps> = ({
   const [cameraStarting, setCameraStarting] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cameraPermission, setCameraPermission] = useState<'granted' | 'prompt' | 'denied' | 'unknown'>('unknown');
-  const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
+  const [videoDevices, setVideoDevices] = useState<CameraDevice[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
@@ -224,36 +225,39 @@ export const BarcodeQrScannerModal: React.FC<BarcodeQrScannerModalProps> = ({
   const [labelSkuId, setLabelSkuId] = useState<string>('sku-coke-orig');
   const [qrPreviewDataUrl, setQrPreviewDataUrl] = useState<string>('');
 
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const cameraRegionId = React.useId().replace(/:/g, '');
+  const scannerRef = useRef<Html5Qrcode | null>(null);
+  const cameraRunRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const controlsRef = useRef<IScannerControls | null>(null);
 
   const carriedSet = useMemo(() => new Set(carriedSkuIds), [carriedSkuIds]);
 
-  const stopCamera = useCallback(() => {
-    if (controlsRef.current) {
+  const releaseCamera = useCallback(async () => {
+    const scanner = scannerRef.current;
+    scannerRef.current = null;
+    if (scanner) {
       try {
-        controlsRef.current.stop();
-      } catch {
-        // Ignore reader stop error
+        if (scanner.isScanning) await scanner.stop();
+      } catch (error) {
+        console.warn('Unable to stop the camera scanner cleanly.', error);
+      } finally {
+        try {
+          scanner.clear();
+        } catch (error) {
+          console.warn('Unable to clear the camera scanner.', error);
+        }
       }
-      controlsRef.current = null;
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    if (videoRef.current?.srcObject) {
-      const stream = videoRef.current.srcObject as MediaStream;
-      stream.getTracks().forEach((t) => t.stop());
-      videoRef.current.srcObject = null;
     }
     setCameraActive(false);
-    setCameraStarting(false);
     setTorchOn(false);
     setTorchSupported(false);
   }, []);
+
+  const stopCamera = useCallback(async () => {
+    cameraRunRef.current += 1;
+    await releaseCamera();
+    setCameraStarting(false);
+  }, [releaseCamera]);
 
   const buildHints = useCallback((pref: ScanModePreference) => {
     const hints = new Map();
@@ -333,7 +337,6 @@ export const BarcodeQrScannerModal: React.FC<BarcodeQrScannerModalProps> = ({
   const startCamera = useCallback(
     async (overrideDeviceId?: string) => {
       setCameraError(null);
-      stopCamera();
 
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         setCameraError(
@@ -342,82 +345,133 @@ export const BarcodeQrScannerModal: React.FC<BarcodeQrScannerModalProps> = ({
         return;
       }
 
+      const runId = cameraRunRef.current + 1;
+      cameraRunRef.current = runId;
       setCameraStarting(true);
+      setCameraActive(false);
+      setTorchOn(false);
+      setTorchSupported(false);
+      let scanner: Html5Qrcode | null = null;
       try {
-        let stream: MediaStream;
-        const primaryConstraints: MediaStreamConstraints = {
-          video: overrideDeviceId
-            ? { deviceId: { exact: overrideDeviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
-            : { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
-          audio: false,
-        };
+        await releaseCamera();
+        if (runId !== cameraRunRef.current) return;
+        setCameraStarting(true);
+        const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import('html5-qrcode');
+        if (runId !== cameraRunRef.current) return;
 
-        try {
-          stream = await navigator.mediaDevices.getUserMedia(primaryConstraints);
-        } catch (constraintErr) {
-          if (
-            constraintErr instanceof DOMException &&
-            (constraintErr.name === 'OverconstrainedError' || constraintErr.name === 'NotFoundError')
-          ) {
-            stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-          } else {
-            throw constraintErr;
-          }
-        }
+        const formats =
+          scanPreference === 'barcode'
+            ? [
+                Html5QrcodeSupportedFormats.UPC_A,
+                Html5QrcodeSupportedFormats.UPC_E,
+                Html5QrcodeSupportedFormats.EAN_13,
+                Html5QrcodeSupportedFormats.EAN_8,
+                Html5QrcodeSupportedFormats.CODE_128,
+                Html5QrcodeSupportedFormats.CODE_39,
+                Html5QrcodeSupportedFormats.ITF,
+              ]
+            : scanPreference === 'qr'
+              ? [Html5QrcodeSupportedFormats.QR_CODE, Html5QrcodeSupportedFormats.DATA_MATRIX]
+              : [
+                  Html5QrcodeSupportedFormats.QR_CODE,
+                  Html5QrcodeSupportedFormats.UPC_A,
+                  Html5QrcodeSupportedFormats.UPC_E,
+                  Html5QrcodeSupportedFormats.EAN_13,
+                  Html5QrcodeSupportedFormats.EAN_8,
+                  Html5QrcodeSupportedFormats.CODE_128,
+                  Html5QrcodeSupportedFormats.CODE_39,
+                  Html5QrcodeSupportedFormats.DATA_MATRIX,
+                ];
 
-        streamRef.current = stream;
-        setCameraPermission('granted');
+        scanner = new Html5Qrcode(cameraRegionId, { formatsToSupport: formats, verbose: false });
+        scannerRef.current = scanner;
+        await scanner.start(
+          overrideDeviceId
+            ? {
+                deviceId: { exact: overrideDeviceId },
+                width: { ideal: 1280 },
+                height: { ideal: 720 },
+              }
+            : {
+                facingMode: { ideal: 'environment' },
+                width: { ideal: 1280 },
+                height: { ideal: 720 },
+              },
+          {
+            fps: 15,
+            aspectRatio: 16 / 9,
+            qrbox: (width, height) => {
+              if (scanPreference === 'qr') {
+                const size = Math.floor(Math.min(width * 0.8, height * 0.75, 260));
+                return { width: size, height: size };
+              }
+              return {
+                width: Math.floor(Math.min(width * 0.9, 360)),
+                height: Math.floor(Math.min(height * 0.4, 120)),
+              };
+            },
+          },
+          (decodedText, result) => {
+            if (runId === cameraRunRef.current) {
+              processDecodedValue(decodedText, result.result.format?.toString() || 'CODE');
+            }
+          },
+          () => {}
+        );
 
-        // Enumerate cameras now that permission is granted so labels and IDs populate
-        try {
-          const allDevices = await navigator.mediaDevices.enumerateDevices();
-          const cams = allDevices.filter((d) => d.kind === 'videoinput');
-          setVideoDevices(cams);
-          const activeTrack = stream.getVideoTracks()[0];
-          const activeDeviceId = activeTrack?.getSettings()?.deviceId;
-          if (activeDeviceId) {
-            setSelectedDeviceId(activeDeviceId);
-          } else if (cams[0]?.deviceId) {
-            setSelectedDeviceId(cams[0].deviceId);
-          }
-        } catch {
-          // Non-fatal if device enumeration fails
-        }
-
-        if (!videoRef.current) {
-          stream.getTracks().forEach((t) => t.stop());
-          setCameraStarting(false);
+        if (runId !== cameraRunRef.current) {
+          if (scanner.isScanning) await scanner.stop();
+          scanner.clear();
+          if (scannerRef.current === scanner) scannerRef.current = null;
           return;
         }
 
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play().catch(() => undefined);
-
-        const reader = new BrowserMultiFormatReader(buildHints(scanPreference), {
-          delayBetweenScanAttempts: 180,
-        });
-
-        const controls = await reader.decodeFromStream(stream, videoRef.current, (result) => {
-          if (result) {
-            const fmtName = BarcodeFormat[result.getBarcodeFormat()] || 'CODE';
-            processDecodedValue(result.getText(), fmtName);
-          }
-        });
-
-        controlsRef.current = controls;
+        setCameraPermission('granted');
         setCameraActive(true);
-        setTorchSupported(Boolean(controls.switchTorch));
+        const activeDeviceId = scanner.getRunningTrackSettings().deviceId;
+        if (activeDeviceId) setSelectedDeviceId(activeDeviceId);
+        try {
+          const cameras = await Html5Qrcode.getCameras();
+          if (runId === cameraRunRef.current) {
+            setVideoDevices(cameras);
+            if (!activeDeviceId && cameras[0]?.id) setSelectedDeviceId(cameras[0].id);
+          }
+        } catch (error) {
+          console.warn('Unable to list available cameras.', error);
+        }
+        if (runId !== cameraRunRef.current) return;
+        try {
+          setTorchSupported(
+            scanner.getRunningTrackCameraCapabilities().torchFeature().isSupported()
+          );
+        } catch {
+          setTorchSupported(false);
+        }
       } catch (err) {
-        stopCamera();
-        const errName = err instanceof DOMException ? err.name : '';
-        if (errName === 'NotAllowedError' || errName === 'SecurityError') {
+        if (runId !== cameraRunRef.current) return;
+        await releaseCamera();
+        const errName = err instanceof DOMException ? err.name : err instanceof Error ? err.name : '';
+        const errMessage = err instanceof Error ? err.message : String(err);
+        if (
+          errName === 'NotAllowedError' ||
+          errName === 'SecurityError' ||
+          /notallowederror|permission denied/i.test(errMessage)
+        ) {
           setCameraPermission('denied');
           setCameraError(
             'Camera permission was blocked or dismissed. Allow Camera in your browser site settings (lock/camera icon in address bar) and click Retry Camera.'
           );
-        } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        } else if (
+          errName === 'NotFoundError' ||
+          errName === 'DevicesNotFoundError' ||
+          /no camera|device not found/i.test(errMessage)
+        ) {
           setCameraError('No camera hardware detected on this device. Use Photo Scan or Manual UPC entry.');
-        } else if (errName === 'NotReadableError' || errName === 'TrackStartError') {
+        } else if (
+          errName === 'NotReadableError' ||
+          errName === 'TrackStartError' ||
+          /could not start video source|device in use/i.test(errMessage)
+        ) {
           setCameraError('Camera is currently in use by another app or tab. Close other video apps and retry.');
         } else {
           setCameraError(
@@ -425,10 +479,10 @@ export const BarcodeQrScannerModal: React.FC<BarcodeQrScannerModalProps> = ({
           );
         }
       } finally {
-        setCameraStarting(false);
+        if (runId === cameraRunRef.current) setCameraStarting(false);
       }
     },
-    [buildHints, processDecodedValue, scanPreference, stopCamera]
+    [cameraRegionId, processDecodedValue, releaseCamera, scanPreference]
   );
 
   // Check browser camera permission status when modal opens
@@ -543,13 +597,16 @@ export const BarcodeQrScannerModal: React.FC<BarcodeQrScannerModalProps> = ({
   };
 
   const handleToggleTorch = async () => {
-    if (!controlsRef.current?.switchTorch) return;
-    const next = !torchOn;
     try {
-      await controlsRef.current.switchTorch(next);
+      const torch = scannerRef.current?.getRunningTrackCameraCapabilities().torchFeature();
+      if (!torch?.isSupported()) return;
+      const next = !torchOn;
+      await torch.apply(next);
       setTorchOn(next);
-    } catch {
+    } catch (error) {
+      console.warn('Unable to change the camera flashlight state.', error);
       setTorchSupported(false);
+      setCameraError('This camera does not allow flashlight control while scanning.');
     }
   };
 
@@ -681,36 +738,12 @@ export const BarcodeQrScannerModal: React.FC<BarcodeQrScannerModalProps> = ({
         {activeMode === 'camera' && (
           <div className="space-y-3">
             <div className="relative rounded-xl overflow-hidden bg-[var(--kq-cabinet)] border border-slate-700/80 h-[280px] sm:h-[320px] flex flex-col items-center justify-center">
-              <video
-                ref={videoRef}
-                playsInline
-                muted
-                autoPlay
-                className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-150 ${
+              <div
+                id={cameraRegionId}
+                className={`absolute inset-0 h-full w-full transition-opacity duration-150 [&_video]:h-full [&_video]:w-full [&_video]:object-cover ${
                   cameraActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
                 }`}
               />
-
-              {/* Optical Target Reticle */}
-              {cameraActive && (
-                <div className="relative z-10 pointer-events-none flex items-center justify-center p-6">
-                  <div
-                    className={`relative border border-sky-400/50 rounded-lg transition-all ${
-                      scanPreference === 'qr'
-                        ? 'w-48 h-48'
-                        : scanPreference === 'barcode'
-                          ? 'w-72 h-28'
-                          : 'w-64 h-44'
-                    }`}
-                  >
-                    <span className="absolute -top-0.5 -left-0.5 w-4 h-4 border-t-2 border-l-2 border-sky-400" />
-                    <span className="absolute -top-0.5 -right-0.5 w-4 h-4 border-t-2 border-r-2 border-sky-400" />
-                    <span className="absolute -bottom-0.5 -left-0.5 w-4 h-4 border-b-2 border-l-2 border-sky-400" />
-                    <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 border-b-2 border-r-2 border-sky-400" />
-                    <div className="absolute inset-x-3 top-1/2 h-0.5 bg-sky-400/75" />
-                  </div>
-                </div>
-              )}
 
               {!cameraActive && (
                 <div className="relative z-10 p-6 text-center space-y-3 max-w-md">
@@ -760,7 +793,7 @@ export const BarcodeQrScannerModal: React.FC<BarcodeQrScannerModalProps> = ({
                       aria-label="Select camera lens"
                     >
                       {videoDevices.map((dev, idx) => (
-                        <option key={dev.deviceId} value={dev.deviceId}>
+                        <option key={dev.id} value={dev.id}>
                           {dev.label || `Camera ${idx + 1}`}
                         </option>
                       ))}
